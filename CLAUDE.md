@@ -7,11 +7,14 @@ sessions, and read post-session summaries from Claude.
 Also the home of the `adplist` Claude Code plugin and the marketplace that
 serves it (`.claude-plugin/marketplace.json` → `plugins/adplist/`).
 
-## ⚠️ Deploys are manual. A green Cloudflare build means nothing.
+## ⚠️ Deploys are manual. The Cloudflare build check is red by design.
 
-`scripts/deploy.mjs` runs `wrangler deploy --dry-run` unless
-`ALLOW_WORKER_DEPLOY=1`. The `Workers Builds: remote-mcp-server` check therefore
-**passes without deploying anything**.
+`scripts/deploy.mjs` deploys only when `ALLOW_WORKER_DEPLOY=1`. In CI
+(`WORKERS_CI`, `CI`, `CIRCLECI`, or `GITHUB_ACTIONS` set) it otherwise blocks
+and exits 1 with `Worker deploy blocked.`, so the `Workers Builds:
+remote-mcp-server` check **fails on every `main` commit without deploying
+anything**. That red check is expected; it does not mean the build is broken.
+Run locally without the flag, the script does a `wrangler deploy --dry-run`.
 
 This is not theoretical. Cloudflare recorded no deployment at all between
 2026-07-01 and 2026-08-26 — eight weeks — while merges to `main` kept reporting
@@ -19,9 +22,8 @@ green. A commit titled `chore: trigger MCP production deploy` (`cd0728b`,
 2026-07-04) produced zero deployments. Production served code that was missing
 `search_journal_learnings` for the whole period.
 
-The guard now fails loudly rather than exiting 0: in CI it blocks and returns a
-non-zero exit, so the Cloudflare check goes red instead of implying a release.
-It also refuses to deploy from a dirty tree or from a HEAD that does not match
+The guard used to exit 0 in CI, which is how those builds went green. It also
+refuses to deploy from a dirty tree or from a HEAD that does not match
 `origin/main`, which is how a deploy run before its merge ships the old code.
 
 To actually ship:
