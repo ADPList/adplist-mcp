@@ -241,7 +241,6 @@ export async function listJournals(
 			.filter((journal) => isOnOrAfter(journal.createdOn, sinceMs))
 			.map((journal) => mapJournal(journal, Boolean(input.with_content)));
 		journals.push(...pageItems);
-		if ((body?.journals ?? []).length === 0) break;
 		page += 1;
 	}
 
