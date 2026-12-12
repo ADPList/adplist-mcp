@@ -1,7 +1,7 @@
 {
 	"name": "adplist",
 	"displayName": "ADPList",
-	"description": "Find a mentor or career coach on ADPList, see when they're available, and book a 1:1 (free to start) — without leaving Claude.",
+	"description": "Find a mentor or career coach on ADPList, see when they're available, and book a 1:1 — without leaving Claude. Free to sign up and browse; booking needs an ADPList Verified membership.",
 	"version": "1.0.0",
 	"author": {
 		"name": "ADPList",

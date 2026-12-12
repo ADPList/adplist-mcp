@@ -288,7 +288,7 @@ export class MyMCP extends McpAgent<Env, unknown, McpUserProps> {
 			"book_session",
 			{
 				description:
-					"Request an ADPList mentorship session with a mentor at a chosen slot. Booking notifies the mentor and holds time in their calendar; mentors are volunteers. Most ADPList sessions are requests awaiting the mentor's confirmation rather than instantly confirmed meetings, and the response reports which. Covers free mentorship sessions only. A note for the mentor is required and must be text the user has approved; the queryID from a prior search is optional and used for booking attribution.",
+					"Request an ADPList mentorship session with a mentor at a chosen slot. Booking notifies the mentor and holds time in their calendar; mentors are volunteers. Most ADPList sessions are requests awaiting the mentor's confirmation rather than instantly confirmed meetings, and the response reports which. Covers standard mentorship sessions only, not paid advanced ones; mentees need an ADPList Verified membership to book. A note for the mentor is required and must be text the user has approved; the queryID from a prior search is optional and used for booking attribution.",
 				_meta: appToolMeta(UI_RESOURCES.sessionCards),
 				annotations: {
 					title: "Book ADPList session",
