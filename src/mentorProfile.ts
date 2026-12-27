@@ -1,4 +1,4 @@
-import { asRecord, labelsOf, textOf } from "./profile.ts";
+import { asRecord, labelsOf, splitLabels, textOf, truncate } from "./profile.ts";
 
 export type GetMentorProfileInput = {
 	mentor_slug: string;
@@ -141,13 +141,10 @@ export function mentorSlugFromInput(value: string): string {
 	}
 }
 
-const NO_STATS = Promise.resolve({ average_rating: null, reviews_count: null });
-
 async function fetchMentorStats(
 	baseUrl: string,
-	opts: { userId?: string; slug?: string },
+	opts: { userId?: string; slug: string },
 ): Promise<GetMentorProfileOutput["stats"]> {
-	if (!opts.userId && !opts.slug) return { average_rating: null, reviews_count: null };
 	try {
 		const response = await fetch(buildMentorStatisticsUrl(baseUrl, opts), {
 			headers: { Accept: "application/json" },
@@ -171,9 +168,8 @@ async function fetchMentorStats(
 
 async function fetchMentorReviews(
 	baseUrl: string,
-	opts: { userId?: string; slug?: string },
+	opts: { userId?: string; slug: string },
 ): Promise<MentorReviewSnippet[]> {
-	if (!opts.userId && !opts.slug) return [];
 	try {
 		const response = await fetch(buildMentorReviewsUrl(baseUrl, opts), {
 			headers: { Accept: "application/json" },
@@ -203,13 +199,4 @@ async function fetchMentorReviews(
 function epochMillisToIso(value: unknown): string {
 	if (typeof value !== "number" || !Number.isFinite(value) || value <= 0) return "";
 	return new Date(value).toISOString();
-}
-
-function truncate(value: string, max: number): string {
-	if (value.length <= max) return value;
-	return `${value.slice(0, max - 1).trimEnd()}…`;
-}
-
-function splitLabels(labels: string): string[] {
-	return labels ? labels.split(", ").filter(Boolean) : [];
 }
