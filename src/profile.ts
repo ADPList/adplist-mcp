@@ -24,8 +24,6 @@ type ProfileRow = {
 };
 
 const PROFILE_TEXT_SOFT_LIMIT = 1000;
-const ADPLIST_PROFILE_TEXT_LIMIT = 600;
-const ADPLIST_PROFILE_FETCH_TIMEOUT_MS = 2000;
 
 export async function manageMyContext(
 	env: Env,
@@ -90,64 +88,6 @@ export async function manageMyContext(
 	);
 }
 
-// The user's own ADPList profile (identity-service /users/profile/me) as text.
-// No longer sent as search q (ADPLIST-4623). Always fails open to "".
-export async function fetchAdplistProfileText(
-	env: Env,
-	props: McpUserProps | undefined,
-): Promise<string> {
-	if (!props?.cognitoAccessToken || !env.AUTH_SERVICE_URL) return "";
-	try {
-		const response = await fetch(new URL("/users/profile/me", env.AUTH_SERVICE_URL).toString(), {
-			headers: {
-				Accept: "application/json",
-				Authorization: `Bearer ${props.cognitoAccessToken}`,
-			},
-			signal: AbortSignal.timeout(ADPLIST_PROFILE_FETCH_TIMEOUT_MS),
-		});
-		if (!response.ok) return "";
-		return adplistProfileToSearchText(await response.json());
-	} catch {
-		return "";
-	}
-}
-
-export function adplistProfileToSearchText(response: unknown): string {
-	const data = (response as { data?: Record<string, unknown> } | undefined)?.data;
-	if (!data || typeof data !== "object") return "";
-
-	const profile = asRecord(data.profile);
-	const experiences = asRecord(data.experiences);
-	const preferences = asRecord(data.preferences);
-	const country = asRecord(data.country);
-
-	const parts: string[] = [];
-	const title = textOf(profile.title);
-	const organization = textOf(profile.organization);
-	if (title && organization) parts.push(`Role: ${title} at ${organization}`);
-	else if (title) parts.push(`Role: ${title}`);
-	else if (organization) parts.push(`Works at ${organization}`);
-
-	const sections: Array<[string, unknown]> = [
-		["Experience level", experiences.experienceLevel],
-		["Disciplines", experiences.disciplines],
-		["Expertise", experiences.expertise],
-		["Goals", preferences.motivations],
-		["Interests", preferences.interests],
-	];
-	for (const [label, value] of sections) {
-		const text = labelsOf(value);
-		if (text) parts.push(`${label}: ${text}`);
-	}
-
-	const countryName = textOf(country.countryName);
-	if (countryName) parts.push(`Based in ${countryName}`);
-
-	const fullText = parts.join(". ");
-	if (fullText.length <= ADPLIST_PROFILE_TEXT_LIMIT) return fullText;
-	return `${fullText.slice(0, ADPLIST_PROFILE_TEXT_LIMIT - 1).trimEnd()}…`;
-}
-
 export function asRecord(value: unknown): Record<string, unknown> {
 	return value && typeof value === "object" && !Array.isArray(value)
 		? (value as Record<string, unknown>)
@@ -188,6 +128,28 @@ export function labelsOf(value: unknown): string {
 		})
 		.filter(Boolean);
 	return labels.join(", ");
+}
+
+// Splits the ", "-joined output of labelsOf back into a list.
+export function splitLabels(labels: string): string[] {
+	return labels ? labels.split(", ").filter(Boolean) : [];
+}
+
+export function truncate(value: string, max: number): string {
+	if (value.length <= max) return value;
+	return `${value.slice(0, max - 1).trimEnd()}…`;
+}
+
+// Display-only photo URLs. searchMentors.ts has its own variant that also
+// rewrites S3 hosts for the widget CSP.
+export function normalizeImageUrl(value: unknown): string {
+	if (typeof value !== "string") return "";
+	const trimmed = value.trim();
+	if (!trimmed) return "";
+	if (trimmed.startsWith("https://")) return trimmed;
+	if (trimmed.startsWith("//")) return `https:${trimmed}`;
+	if (trimmed.startsWith("/")) return `https://adplist.org${trimmed}`;
+	return "";
 }
 
 export function synthesizeProfileText(profile: UserMcpProfile): { text: string; warning?: string } {

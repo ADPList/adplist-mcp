@@ -1,3 +1,4 @@
+import { normalizeImageUrl } from "./profile.ts";
 import type { McpUserProps } from "./types";
 
 // ── Types ────────────────────────────────────────────────────────────
@@ -95,16 +96,6 @@ function buildHeaders(props: McpUserProps | undefined): HeadersInit {
 function normalizeLimit(limit: number | undefined): number {
 	if (limit === undefined || !Number.isFinite(limit)) return DEFAULT_LIMIT;
 	return Math.min(MAX_LIMIT, Math.max(1, Math.trunc(limit)));
-}
-
-function normalizeImageUrl(value: unknown): string {
-	if (typeof value !== "string") return "";
-	const trimmed = value.trim();
-	if (!trimmed) return "";
-	if (trimmed.startsWith("https://")) return trimmed;
-	if (trimmed.startsWith("//")) return `https:${trimmed}`;
-	if (trimmed.startsWith("/")) return `https://adplist.org${trimmed}`;
-	return "";
 }
 
 // ── list_mentor_requests ──────────────────────────────────────────────

@@ -888,14 +888,7 @@ test("search_mentors keeps genuine growth-role mentors for specialist marketing 
 					expertise: ["marketplaces"],
 					disciplines: ["growth"],
 				},
-				{
-					name: "CRM Consultant",
-					slug: "crm-consultant",
-					title: "Microsoft Dynamics 365/CRM/Power Apps Consultant",
-					countryISO: "US",
-					expertise: ["no/low code", "engineering", "product"],
-					disciplines: ["growth"],
-				},
+				crmConsultant(),
 				{
 					name: "Product Designer",
 					slug: "product-designer",
@@ -1046,14 +1039,7 @@ test("search_mentors does not fill growth marketing results with weak broad-tag 
 test("search_mentors returns a full marketing grid even when Claude asks for fewer", () => {
 	const result = mapSearchMentorsResponse(
 		{
-			results: Array.from({ length: 9 }, (_, index) => ({
-				name: `Growth ${index}`,
-				slug: `growth-${index}`,
-				title: "Growth Marketing Lead",
-				countryISO: "US",
-				expertise: ["marketing"],
-				disciplines: ["growth marketing"],
-			})),
+			results: marketingGrid(),
 		},
 		{
 			intent: "US growth marketing mentors",
@@ -1067,14 +1053,7 @@ test("search_mentors returns a full marketing grid even when Claude asks for few
 test("search_mentors respects explicit smaller user counts for marketing searches", () => {
 	const result = mapSearchMentorsResponse(
 		{
-			results: Array.from({ length: 9 }, (_, index) => ({
-				name: `Growth ${index}`,
-				slug: `growth-${index}`,
-				title: "Growth Marketing Lead",
-				countryISO: "US",
-				expertise: ["marketing"],
-				disciplines: ["growth marketing"],
-			})),
+			results: marketingGrid(),
 		},
 		{
 			intent: "show me exactly 3 US growth marketing mentors",
@@ -1088,14 +1067,7 @@ test("search_mentors respects explicit smaller user counts for marketing searche
 test("search_mentors respects standalone exactly-N marketing caps", () => {
 	const result = mapSearchMentorsResponse(
 		{
-			results: Array.from({ length: 9 }, (_, index) => ({
-				name: `Growth ${index}`,
-				slug: `growth-${index}`,
-				title: "Growth Marketing Lead",
-				countryISO: "US",
-				expertise: ["marketing"],
-				disciplines: ["growth marketing"],
-			})),
+			results: marketingGrid(),
 		},
 		{
 			intent: "I want exactly 3",
@@ -1109,14 +1081,7 @@ test("search_mentors respects standalone exactly-N marketing caps", () => {
 test("search_mentors does not treat top-N ranking language as a hard marketing cap", () => {
 	const result = mapSearchMentorsResponse(
 		{
-			results: Array.from({ length: 9 }, (_, index) => ({
-				name: `Growth ${index}`,
-				slug: `growth-${index}`,
-				title: "Growth Marketing Lead",
-				countryISO: "US",
-				expertise: ["marketing"],
-				disciplines: ["growth marketing"],
-			})),
+			results: marketingGrid(),
 		},
 		{
 			intent: "top 3 US growth marketing mentors",
@@ -1130,14 +1095,7 @@ test("search_mentors does not treat top-N ranking language as a hard marketing c
 test("search_mentors keeps full marketing grids when top-N intent includes cap-like wording", () => {
 	const result = mapSearchMentorsResponse(
 		{
-			results: Array.from({ length: 9 }, (_, index) => ({
-				name: `Growth ${index}`,
-				slug: `growth-${index}`,
-				title: "Growth Marketing Lead",
-				countryISO: "US",
-				expertise: ["marketing"],
-				disciplines: ["growth marketing"],
-			})),
+			results: marketingGrid(),
 		},
 		{
 			intent: "Find the top 3 US growth marketing mentors and only return 3 candidates",
@@ -1353,14 +1311,7 @@ test("search_mentors gates broader growth retries with marketing fit", () => {
 	const result = mapSearchMentorsResponse(
 		{
 			results: [
-				{
-					name: "CRM Consultant",
-					slug: "crm-consultant",
-					title: "Microsoft Dynamics 365/CRM/Power Apps Consultant",
-					countryISO: "US",
-					expertise: ["no/low code", "engineering", "product"],
-					disciplines: ["growth"],
-				},
+				crmConsultant(),
 				{
 					name: "Product Designer",
 					slug: "product-designer",
@@ -1411,14 +1362,7 @@ test("search_mentors keeps marketing-adjacent consultants while filtering CRM co
 	const result = mapSearchMentorsResponse(
 		{
 			results: [
-				{
-					name: "CRM Consultant",
-					slug: "crm-consultant",
-					title: "Microsoft Dynamics 365/CRM/Power Apps Consultant",
-					countryISO: "US",
-					expertise: ["no/low code", "engineering", "product"],
-					disciplines: ["growth"],
-				},
+				crmConsultant(),
 				{
 					name: "Digital Consultant",
 					slug: "digital-consultant",
@@ -1579,136 +1523,71 @@ test("search_mentors does not retry when the constrained search has mentors", as
 });
 
 test("search_mentors resolves a literal mentor name through the profile endpoint before Explore", async () => {
-	const originalFetch = globalThis.fetch;
-	const calls = [];
-	globalThis.fetch = async (url) => {
-		calls.push(String(url));
-		if (String(url).includes("/users/profile/mentor/brennan-collins")) {
-			return jsonResponse(BRENNAN_PROFILE_RESPONSE);
-		}
-		return jsonResponse({ results: [{ name: "Wrong Mentor", slug: "wrong-mentor" }] });
-	};
+	const { result, calls } = await searchBrennanCollins(
+		BRENNAN_PROFILE_RESPONSE,
+		{ results: [{ name: "Wrong Mentor", slug: "wrong-mentor" }] },
+		{ intent: "Find Brennan Collins mentor" },
+	);
 
-	try {
-		const result = await searchMentors(
-			{
-				SEARCH_SERVICE_URL: "https://search.example",
-				AUTH_SERVICE_URL: "https://auth.example",
-			},
-			undefined,
-			{ intent: "Find Brennan Collins mentor" },
-		);
-
-		assert.equal(calls.length, 1);
-		assert.equal(calls[0], "https://auth.example/users/profile/mentor/brennan-collins");
-		assert.equal(result.indexUsed, "profile_lookup");
-		assert.equal(result.mentors[0].slug, "brennan-collins");
-		assert.equal(result.mentors[0].name, "Brennan Collins");
-		assert.equal(result.mentors[0].title, "Chief Product Officer");
-		assert.equal(result.mentors[0].sessions_count, null);
-		assert.equal(result.mentors[0].next_7_day_slots_count, null);
-		assert.equal(result.mentors[0].country_iso, "US");
-		assert.equal(result.mentors[0].why_match, "Exact ADPList mentor profile name match.");
-	} finally {
-		globalThis.fetch = originalFetch;
-	}
+	assert.equal(calls.length, 1);
+	assert.equal(calls[0], "https://auth.example/users/profile/mentor/brennan-collins");
+	assert.equal(result.indexUsed, "profile_lookup");
+	assert.equal(result.mentors[0].slug, "brennan-collins");
+	assert.equal(result.mentors[0].name, "Brennan Collins");
+	assert.equal(result.mentors[0].title, "Chief Product Officer");
+	assert.equal(result.mentors[0].sessions_count, null);
+	assert.equal(result.mentors[0].next_7_day_slots_count, null);
+	assert.equal(result.mentors[0].country_iso, "US");
+	assert.equal(result.mentors[0].why_match, "Exact ADPList mentor profile name match.");
 });
 
 test("search_mentors uses only the current request for literal name lookup", async () => {
-	const originalFetch = globalThis.fetch;
-	const calls = [];
-	globalThis.fetch = async (url) => {
-		calls.push(String(url));
-		if (String(url).includes("/users/profile/mentor/brennan-collins")) {
-			return jsonResponse(BRENNAN_PROFILE_RESPONSE);
-		}
-		return jsonResponse({ results: [] });
-	};
+	const { result, calls } = await searchBrennanCollins(
+		BRENNAN_PROFILE_RESPONSE,
+		{ results: [] },
+		{
+			intent: "Stored ADPList career context: Role: Founder. Based in United States\nCurrent request: Brennan Collins",
+		},
+	);
 
-	try {
-		const result = await searchMentors(
-			{
-				SEARCH_SERVICE_URL: "https://search.example",
-				AUTH_SERVICE_URL: "https://auth.example",
-			},
-			undefined,
-			{
-				intent: "Stored ADPList career context: Role: Founder. Based in United States\nCurrent request: Brennan Collins",
-			},
-		);
-
-		assert.equal(calls.length, 1);
-		assert.equal(calls[0], "https://auth.example/users/profile/mentor/brennan-collins");
-		assert.equal(result.mentors[0].slug, "brennan-collins");
-	} finally {
-		globalThis.fetch = originalFetch;
-	}
+	assert.equal(calls.length, 1);
+	assert.equal(calls[0], "https://auth.example/users/profile/mentor/brennan-collins");
+	assert.equal(result.mentors[0].slug, "brennan-collins");
 });
 
 test("search_mentors falls back to Explore when a literal profile candidate does not match", async () => {
-	const originalFetch = globalThis.fetch;
-	const calls = [];
-	globalThis.fetch = async (url) => {
-		calls.push(String(url));
-		if (String(url).includes("/users/profile/mentor/brennan-collins")) {
-			return jsonResponse({ data: { fullName: "Brenna Collins" } });
-		}
-		return jsonResponse({
+	const { result, calls } = await searchBrennanCollins(
+		{ data: { fullName: "Brenna Collins" } },
+		{
 			results: [{ name: "Explore Brennan", slug: "explore-brennan" }],
 			queryID: "explore-query",
 			indexUsed: "explore",
-		});
-	};
+		},
+		{ intent: "Brennan Collins" },
+	);
 
-	try {
-		const result = await searchMentors(
-			{
-				SEARCH_SERVICE_URL: "https://search.example",
-				AUTH_SERVICE_URL: "https://auth.example",
-			},
-			undefined,
-			{ intent: "Brennan Collins" },
-		);
-
-		assert.equal(calls.length, 3);
-		assert.equal(calls[0], "https://auth.example/users/profile/mentor/brennan-collins");
-		assert.equal(new URL(calls[1]).searchParams.get("q"), "Brennan Collins");
-		assert.equal(new URL(calls[2]).pathname, "/search");
-		assert.equal(result.mentors[0].slug, "explore-brennan");
-		assert.equal(result.queryID, "explore-query");
-	} finally {
-		globalThis.fetch = originalFetch;
-	}
+	assert.equal(calls.length, 3);
+	assert.equal(calls[0], "https://auth.example/users/profile/mentor/brennan-collins");
+	assert.equal(new URL(calls[1]).searchParams.get("q"), "Brennan Collins");
+	assert.equal(new URL(calls[2]).pathname, "/search");
+	assert.equal(result.mentors[0].slug, "explore-brennan");
+	assert.equal(result.queryID, "explore-query");
 });
 
 test("search_mentors falls back to Explore when literal profile filters do not match", async () => {
-	const originalFetch = globalThis.fetch;
-	const calls = [];
-	globalThis.fetch = async (url) => {
-		calls.push(String(url));
-		if (String(url).includes("/users/profile/mentor/brennan-collins")) {
-			return jsonResponse(BRENNAN_PROFILE_RESPONSE);
-		}
-		return jsonResponse({
+	const { result, calls } = await searchBrennanCollins(
+		BRENNAN_PROFILE_RESPONSE,
+		{
 			results: [{ name: "Filtered Explore", slug: "filtered-explore", countryISO: "CA" }],
 			queryID: "filtered-query",
 			indexUsed: "explore",
-		});
-	};
+		},
+		{ intent: "Brennan Collins", filters: { country: "CA" } },
+	);
 
-	try {
-		const result = await searchMentors(
-			{ SEARCH_SERVICE_URL: "https://search.example", AUTH_SERVICE_URL: "https://auth.example" },
-			undefined,
-			{ intent: "Brennan Collins", filters: { country: "CA" } },
-		);
-
-		assert.equal(calls.length, 3);
-		assert.equal(result.mentors[0].slug, "filtered-explore");
-		assert.equal(result.queryID, "filtered-query");
-	} finally {
-		globalThis.fetch = originalFetch;
-	}
+	assert.equal(calls.length, 3);
+	assert.equal(result.mentors[0].slug, "filtered-explore");
+	assert.equal(result.queryID, "filtered-query");
 });
 
 test("search_mentors finds a mentor by name through Explore when the slug guess misses (ADPLIST-3805)", async () => {
@@ -1971,6 +1850,28 @@ function buildUrl(input) {
 	return buildSearchMentorsUrl("https://search.example", input);
 }
 
+function marketingGrid() {
+	return Array.from({ length: 9 }, (_, index) => ({
+		name: `Growth ${index}`,
+		slug: `growth-${index}`,
+		title: "Growth Marketing Lead",
+		countryISO: "US",
+		expertise: ["marketing"],
+		disciplines: ["growth marketing"],
+	}));
+}
+
+function crmConsultant() {
+	return {
+		name: "CRM Consultant",
+		slug: "crm-consultant",
+		title: "Microsoft Dynamics 365/CRM/Power Apps Consultant",
+		countryISO: "US",
+		expertise: ["no/low code", "engineering", "product"],
+		disciplines: ["growth"],
+	};
+}
+
 const AUTHED_PROPS = {
 	userId: "u1",
 	email: null,
@@ -1992,6 +1893,28 @@ const BRENNAN_PROFILE_RESPONSE = {
 		country: { iso: "US" },
 	},
 };
+
+async function searchBrennanCollins(profileBody, exploreBody, input) {
+	const originalFetch = globalThis.fetch;
+	const calls = [];
+	globalThis.fetch = async (url) => {
+		calls.push(String(url));
+		return jsonResponse(
+			String(url).includes("/users/profile/mentor/brennan-collins") ? profileBody : exploreBody,
+		);
+	};
+
+	try {
+		const result = await searchMentors(
+			{ SEARCH_SERVICE_URL: "https://search.example", AUTH_SERVICE_URL: "https://auth.example" },
+			undefined,
+			input,
+		);
+		return { result, calls };
+	} finally {
+		globalThis.fetch = originalFetch;
+	}
+}
 
 const PROFILE_ME_RESPONSE = {
 	data: {

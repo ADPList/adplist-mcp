@@ -1,3 +1,4 @@
+import { normalizeImageUrl } from "./profile.ts";
 import type { McpUserProps } from "./types";
 
 export type ListMySessionsInput = {
@@ -313,16 +314,6 @@ async function safeJson<T>(response: Response): Promise<T | undefined> {
 	} catch {
 		return undefined;
 	}
-}
-
-function normalizeImageUrl(value: unknown): string {
-	if (typeof value !== "string") return "";
-	const trimmed = value.trim();
-	if (!trimmed) return "";
-	if (trimmed.startsWith("https://")) return trimmed;
-	if (trimmed.startsWith("//")) return `https:${trimmed}`;
-	if (trimmed.startsWith("/")) return `https://adplist.org${trimmed}`;
-	return "";
 }
 
 function normalizeSource(source: string | undefined): string {
