@@ -36,6 +36,8 @@ export async function enforcePublicRateLimit(
 	} catch {
 		throw new PublicError("UNAVAILABLE");
 	}
+	// A non-boolean outcome is a broken binding, not a pass or a limit.
+	if (typeof success !== "boolean") throw new PublicError("UNAVAILABLE");
 	if (!success) {
 		recordLimited(signal, BINDING_RETRY_AFTER_SECONDS);
 		throw new PublicError("RATE_LIMITED");
