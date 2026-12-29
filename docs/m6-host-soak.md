@@ -6,9 +6,7 @@ Use a fresh config/profile where possible. Replace `https://mcp.adplist.org/sse`
 
 ## Install snippets
 
-### Claude Desktop
-
-Add ADPList from Settings → Connectors if available. For config-file installs, add this to `claude_desktop_config.json`:
+Shared JSON config, referenced by each host below:
 
 ```json
 {
@@ -20,6 +18,10 @@ Add ADPList from Settings → Connectors if available. For config-file installs,
 	}
 }
 ```
+
+### Claude Desktop
+
+Add ADPList from Settings → Connectors if available. For config-file installs, add the shared JSON config to `claude_desktop_config.json`.
 
 ### Claude Code
 
@@ -27,33 +29,11 @@ Add ADPList from Settings → Connectors if available. For config-file installs,
 claude mcp add --transport sse adplist https://mcp.adplist.org/sse
 ```
 
-Fresh-config equivalent:
-
-```json
-{
-	"mcpServers": {
-		"adplist": {
-			"type": "sse",
-			"url": "https://mcp.adplist.org/sse"
-		}
-	}
-}
-```
+Fresh-config equivalent: the shared JSON config.
 
 ### Cursor
 
-Cursor Settings → MCP → Add server:
-
-```json
-{
-	"mcpServers": {
-		"adplist": {
-			"type": "sse",
-			"url": "https://mcp.adplist.org/sse"
-		}
-	}
-}
-```
+Cursor Settings → MCP → Add server, using the shared JSON config.
 
 ## Required pass/fail checks per host
 
