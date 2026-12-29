@@ -2710,6 +2710,52 @@ test("analytics events carry no query, IP, or slug and never block the response"
 	}
 });
 
+test("the tool answer is the same whether analytics succeeds, fails, or stalls", async () => {
+	const { log, warn } = console;
+	console.log = () => {};
+	console.warn = () => {};
+	const upstream = fakeUpstream();
+	const analytics = {
+		succeeds: async () => new Response("{}", { status: 200 }),
+		"answers 500": async () => new Response("boom", { status: 500 }),
+		rejects: async () => {
+			throw new Error("network down");
+		},
+		"throws synchronously": () => {
+			throw new Error("bad request");
+		},
+		stalls: () => new Promise(() => {}),
+	};
+	const calls = [
+		["search_mentors", { query: "mentors at Google" }],
+		["get_mentor_profile", { mentor_slug: "alice-visible" }],
+		["get_mentor_profile", { mentor_slug: "onbreak-mentor" }],
+	];
+	try {
+		for (const [tool, args] of calls) {
+			let expected;
+			for (const [name, respond] of Object.entries(analytics)) {
+				let posts = 0;
+				const fetchImpl = (input, init) => {
+					if (new URL(String(input)).hostname !== "api2.amplitude.com") return upstream(input, init);
+					posts += 1;
+					return respond();
+				};
+				const { response, body } = await withFetch(fetchImpl, () =>
+					callTool(tool, args, { env: makeEnv({ AMPLITUDE_API_KEY: "amp-key" }) }),
+				);
+				assert.equal(posts, 2, `${tool} ${name}`);
+				const answer = { status: response.status, result: body.result };
+				expected ??= answer;
+				assert.ok(answer.result, `${tool} ${name}`);
+				assert.deepEqual(answer, expected, `${tool} ${name}`);
+			}
+		}
+	} finally {
+		Object.assign(console, { log, warn });
+	}
+});
+
 test("analytics without AMPLITUDE_API_KEY only logs", async () => {
 	const originalLog = console.log;
 	console.log = () => {};

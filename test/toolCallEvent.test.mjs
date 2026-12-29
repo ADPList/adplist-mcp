@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { createServer } from "node:http";
 import test from "node:test";
 import {
 	TOOL_CALL_EVENT_KEYS,
@@ -170,6 +171,76 @@ test("a failing Amplitude fetch or waitUntil never throws", async () => {
 		console.log = originalLog;
 		globalThis.fetch = originalFetch;
 	}
+});
+
+// Runs one tracked call against `fetchImpl` and returns the console.warn lines.
+async function captureFailure(fetchImpl, settle = (pending) => Promise.all(pending)) {
+	const warnings = [];
+	const pending = [];
+	const { log, warn } = console;
+	const originalFetch = globalThis.fetch;
+	console.log = () => {};
+	console.warn = (...args) => warnings.push(args.map(String).join(" "));
+	globalThis.fetch = fetchImpl;
+	try {
+		trackToolCall(
+			{ AMPLITUDE_API_KEY: "amp-key" },
+			{ waitUntil: (promise) => pending.push(promise) },
+			{ tool: "search_mentors", tier: "public", client: "claude", result: SEARCH_OK, startedAt: Date.now() },
+		);
+		await settle(pending);
+	} finally {
+		Object.assign(console, { log, warn });
+		globalThis.fetch = originalFetch;
+	}
+	return warnings;
+}
+
+test("an Amplitude request that never settles is dropped in time", async () => {
+	// A real server that accepts the request and never answers.
+	const server = createServer(() => {});
+	await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+	const realFetch = globalThis.fetch;
+	const url = `http://127.0.0.1:${server.address().port}/`;
+	let deadline;
+	try {
+		const warnings = await captureFailure(
+			(_url, init) => realFetch(url, init),
+			async (pending) => {
+				assert.equal(pending.length, 1);
+				const outcome = await Promise.race([
+					pending[0].then(() => "dropped"),
+					new Promise((resolve) => {
+						deadline = setTimeout(resolve, 5_000, "still waiting");
+					}),
+				]);
+				assert.equal(outcome, "dropped");
+			},
+		);
+		assert.deepEqual(warnings.map((line) => JSON.parse(line)), [
+			{ event: "analytics_post_failed", error: "TimeoutError" },
+		]);
+	} finally {
+		clearTimeout(deadline);
+		server.closeAllConnections();
+		await new Promise((resolve) => server.close(resolve));
+	}
+});
+
+test("a failed Amplitude request logs only the error name", async () => {
+	const error = new TypeError("connect failed for amp-key at https://api2.amplitude.com alice-visible");
+	const expected = [JSON.stringify({ event: "analytics_post_failed", error: "TypeError" })];
+	assert.deepEqual(await captureFailure(() => Promise.reject(error)), expected);
+	assert.deepEqual(
+		await captureFailure(() => {
+			throw error;
+		}),
+		expected,
+	);
+	assert.deepEqual(await captureFailure(() => Promise.reject("amp-key")), [
+		JSON.stringify({ event: "analytics_post_failed", error: "UnknownError" }),
+	]);
+	assert.deepEqual(await captureFailure(async () => new Response("{}", { status: 200 })), []);
 });
 
 test("without AMPLITUDE_API_KEY mcp_tool_call is only logged", async () => {
