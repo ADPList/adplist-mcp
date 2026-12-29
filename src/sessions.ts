@@ -1,4 +1,5 @@
 import { normalizeImageUrl } from "./profile.ts";
+import { withReadTimeout } from "./readTimeout.ts";
 import type { McpUserProps } from "./types";
 
 export type ListMySessionsInput = {
@@ -274,18 +275,21 @@ async function fetchMeetingInstances(
 	const baseUrl = requireMeetingsServiceUrl(env);
 	requireAuthenticatedUser(props, "list_my_sessions");
 
-	const response = await fetch(buildListMySessionsUrl(baseUrl, input), {
-		headers: buildHeaders(props),
+	return await withReadTimeout("meetings-service sessions", async (signal) => {
+		const response = await fetch(buildListMySessionsUrl(baseUrl, input), {
+			headers: buildHeaders(props),
+			signal,
+		});
+
+		if (!response.ok) {
+			const body = await safeJson<CancelMeetingResponse>(response);
+			throw new Error(
+				`meetings-service sessions returned HTTP ${response.status}${body?.error ? `: ${body.error}` : ""}`,
+			);
+		}
+
+		return (await response.json()) as MeetingInstancesResponse;
 	});
-
-	if (!response.ok) {
-		const body = await safeJson<CancelMeetingResponse>(response);
-		throw new Error(
-			`meetings-service sessions returned HTTP ${response.status}${body?.error ? `: ${body.error}` : ""}`,
-		);
-	}
-
-	return (await response.json()) as MeetingInstancesResponse;
 }
 
 function requireMeetingsServiceUrl(env: Env): string {

@@ -1,3 +1,5 @@
+import { ReadTimeoutError } from "./readTimeout.ts";
+
 export type McpErrorCode =
 	| "AUTH_EXPIRED"
 	| "SLOT_GONE"
@@ -20,6 +22,15 @@ export type StructuredMcpError = {
 };
 
 export function formatToolError(error: unknown): StructuredMcpError {
+	if (error instanceof ReadTimeoutError) {
+		return structuredError(
+			"UPSTREAM_UNAVAILABLE",
+			"ADPList took too long to respond, so this request was stopped.",
+			true,
+			"Retry once after a short pause. If it fails again, tell the user ADPList is having trouble and try later.",
+		);
+	}
+
 	const message = errorMessage(error);
 	const lower = message.toLowerCase();
 	const status = httpStatusFromMessage(message);

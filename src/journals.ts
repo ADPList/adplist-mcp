@@ -1,3 +1,4 @@
+import { withReadTimeout } from "./readTimeout.ts";
 import type { McpUserProps } from "./types";
 
 export type ListJournalsInput = {
@@ -224,10 +225,14 @@ export async function listJournals(
 	let totalItems = 0;
 
 	while (journals.length < limit && page <= totalPages) {
-		const response = await fetch(buildListJournalsUrl(baseUrl, { ...input, limit }, page), {
-			headers: buildHeaders(props),
-		});
-		const body = await safeJson<ListJournalsResponse>(response);
+		const url = buildListJournalsUrl(baseUrl, { ...input, limit }, page);
+		const { response, body } = await withReadTimeout(
+			"meetings-service journals",
+			async (signal) => {
+				const response = await fetch(url, { headers: buildHeaders(props), signal });
+				return { response, body: await safeJson<ListJournalsResponse>(response) };
+			},
+		);
 
 		if (!response.ok) {
 			throw new Error(
@@ -305,10 +310,16 @@ export async function readJournal(
 	const journalId = input.journal_id.trim();
 	if (!journalId) throw new Error("journal_id is required");
 
-	const response = await fetch(buildReadJournalUrl(baseUrl, journalId), {
-		headers: buildHeaders(props),
-	});
-	const body = await safeJson<JournalRecord>(response);
+	const { response, body } = await withReadTimeout(
+		"meetings-service journal",
+		async (signal) => {
+			const response = await fetch(buildReadJournalUrl(baseUrl, journalId), {
+				headers: buildHeaders(props),
+				signal,
+			});
+			return { response, body: await safeJson<JournalRecord>(response) };
+		},
+	);
 
 	if (!response.ok) {
 		throw new Error(

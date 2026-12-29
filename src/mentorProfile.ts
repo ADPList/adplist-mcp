@@ -1,4 +1,5 @@
 import { asRecord, labelsOf, splitLabels, textOf, truncate } from "./profile.ts";
+import { READ_TIMEOUT_MS, withReadTimeout } from "./readTimeout.ts";
 
 export type GetMentorProfileInput = {
 	mentor_slug: string;
@@ -73,16 +74,19 @@ export async function getMentorProfile(
 	const slug = mentorSlugFromInput(input.mentor_slug);
 	if (!slug) throw new Error("mentor_slug is required");
 
-	const profileResponse = await fetch(buildMentorProfileUrl(baseUrl, slug), {
-		headers: { Accept: "application/json" },
+	const data = await withReadTimeout("mentor profile lookup", async (signal) => {
+		const profileResponse = await fetch(buildMentorProfileUrl(baseUrl, slug), {
+			headers: { Accept: "application/json" },
+			signal,
+		});
+		if (profileResponse.status === 404) {
+			throw new Error(`No ADPList mentor found for slug "${slug}".`);
+		}
+		if (!profileResponse.ok) {
+			throw new Error(`mentor profile lookup returned HTTP ${profileResponse.status}`);
+		}
+		return asRecord(((await profileResponse.json()) as { data?: unknown }).data);
 	});
-	if (profileResponse.status === 404) {
-		throw new Error(`No ADPList mentor found for slug "${slug}".`);
-	}
-	if (!profileResponse.ok) {
-		throw new Error(`mentor profile lookup returned HTTP ${profileResponse.status}`);
-	}
-	const data = asRecord(((await profileResponse.json()) as { data?: unknown }).data);
 	if (Object.keys(data).length === 0) {
 		throw new Error(`No ADPList mentor found for slug "${slug}".`);
 	}
@@ -148,6 +152,7 @@ async function fetchMentorStats(
 	try {
 		const response = await fetch(buildMentorStatisticsUrl(baseUrl, opts), {
 			headers: { Accept: "application/json" },
+			signal: AbortSignal.timeout(READ_TIMEOUT_MS),
 		});
 		if (!response.ok) return { average_rating: null, reviews_count: null };
 		const body = (await response.json()) as {
@@ -173,6 +178,7 @@ async function fetchMentorReviews(
 	try {
 		const response = await fetch(buildMentorReviewsUrl(baseUrl, opts), {
 			headers: { Accept: "application/json" },
+			signal: AbortSignal.timeout(READ_TIMEOUT_MS),
 		});
 		if (!response.ok) return [];
 		const body = (await response.json()) as { data?: unknown };

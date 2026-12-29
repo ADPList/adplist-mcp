@@ -1,4 +1,5 @@
 import { normalizeImageUrl } from "./profile.ts";
+import { withReadTimeout } from "./readTimeout.ts";
 import type { McpUserProps } from "./types";
 
 // ── Types ────────────────────────────────────────────────────────────
@@ -214,16 +215,18 @@ export async function listMentorRequests(
 	url.searchParams.set("limit", String(limit));
 	url.searchParams.set("full", "true");
 
-	const response = await fetch(url.toString(), { headers: buildHeaders(props) });
+	const data = await withReadTimeout("meetings-service list", async (signal) => {
+		const response = await fetch(url.toString(), { headers: buildHeaders(props), signal });
 
-	if (!response.ok) {
-		const body = await safeJson<{ error?: string }>(response);
-		throw new Error(
-			`meetings-service list returned HTTP ${response.status}${body?.error ? `: ${body.error}` : ""}`,
-		);
-	}
+		if (!response.ok) {
+			const body = await safeJson<{ error?: string }>(response);
+			throw new Error(
+				`meetings-service list returned HTTP ${response.status}${body?.error ? `: ${body.error}` : ""}`,
+			);
+		}
 
-	const data = (await response.json()) as MeetingsListResponse;
+		return (await response.json()) as MeetingsListResponse;
+	});
 	const meetings = data.meetings ?? [];
 
 	return {
@@ -354,16 +357,18 @@ export async function listMyMentees(
 	requireAuth(props, "list_my_mentees");
 
 	const url = new URL("/meetings/mentees", baseUrl);
-	const response = await fetch(url.toString(), { headers: buildHeaders(props) });
+	const data = await withReadTimeout("meetings-service mentees", async (signal) => {
+		const response = await fetch(url.toString(), { headers: buildHeaders(props), signal });
 
-	if (!response.ok) {
-		const body = await safeJson<{ error?: string }>(response);
-		throw new Error(
-			`meetings-service mentees returned HTTP ${response.status}${body?.error ? `: ${body.error}` : ""}`,
-		);
-	}
+		if (!response.ok) {
+			const body = await safeJson<{ error?: string }>(response);
+			throw new Error(
+				`meetings-service mentees returned HTTP ${response.status}${body?.error ? `: ${body.error}` : ""}`,
+			);
+		}
 
-	const data = (await response.json()) as MenteesListResponse;
+		return (await response.json()) as MenteesListResponse;
+	});
 	return {
 		mentees: (data.mentees ?? []).map(mapMentee),
 	};
