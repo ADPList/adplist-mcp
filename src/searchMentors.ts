@@ -1,10 +1,4 @@
-import {
-	asRecord,
-	combineIntentWithProfile,
-	getProfileTextForSearch,
-	labelsOf,
-	textOf,
-} from "./profile.ts";
+import { asRecord, labelsOf, splitLabels, textOf } from "./profile.ts";
 import type { McpUserProps } from "./types";
 
 export type SearchMentorsFilters = {
@@ -20,7 +14,21 @@ export type SearchMentorsInput = {
 	filters?: SearchMentorsFilters;
 };
 
-type SearchServiceMentor = {
+type MentorImageFields = {
+	image?: string;
+	imageUrl?: string;
+	image_url?: string;
+	profileImage?: string;
+	profileImageUrl?: string;
+	profile_photo_url?: string;
+	avatarUrl?: string;
+	avatar_url?: string;
+	photoUrl?: string;
+	photo_url?: string;
+	picture?: string;
+};
+
+export type SearchServiceMentor = MentorImageFields & {
 	name?: string;
 	slug?: string;
 	title?: string;
@@ -33,30 +41,7 @@ type SearchServiceMentor = {
 		iso?: string;
 		name?: string;
 	};
-	profile?: {
-		image?: string;
-		imageUrl?: string;
-		image_url?: string;
-		profileImage?: string;
-		profileImageUrl?: string;
-		profile_photo_url?: string;
-		avatarUrl?: string;
-		avatar_url?: string;
-		photoUrl?: string;
-		photo_url?: string;
-		picture?: string;
-	};
-	image?: string;
-	imageUrl?: string;
-	image_url?: string;
-	profileImage?: string;
-	profileImageUrl?: string;
-	profile_photo_url?: string;
-	avatarUrl?: string;
-	avatar_url?: string;
-	photoUrl?: string;
-	photo_url?: string;
-	picture?: string;
+	profile?: MentorImageFields;
 	expertise?: string[];
 	disciplines?: string[];
 	languages?: string[];
@@ -68,7 +53,7 @@ type SearchServiceMentor = {
 	position?: number;
 };
 
-type SearchServiceResponse = {
+export type SearchServiceResponse = {
 	results?: SearchServiceMentor[];
 	queryID?: string;
 	indexUsed?: string;
@@ -380,14 +365,23 @@ export function normalizeMaxResults(value: number | undefined): number {
 	return Math.max(MIN_RESULTS, Math.floor(clamped / ROW_SIZE) * ROW_SIZE);
 }
 
-export function buildSearchMentorsUrl(baseUrl: string, input: SearchMentorsInput): string {
+// `inferFilters: false` sends only the filters given, nothing read from the
+// intent: a literal-name lookup for "Usa Tanaka" is not a US search.
+// `inferCountry: false` still infers the rest but takes the country only from
+// `filters`: the public search parses places itself. Signed-in callers pass
+// no options.
+export function buildSearchMentorsUrl(
+	baseUrl: string,
+	input: SearchMentorsInput,
+	{ inferFilters = true, inferCountry = true }: { inferFilters?: boolean; inferCountry?: boolean } = {},
+): string {
 	validateDisciplineFilter(input);
-	input = withInferredFilters(input);
+	if (inferFilters) input = withInferredFilters(input, inferCountry);
 	const url = new URL("/search", baseUrl);
 	const filters = input.filters ?? {};
-	const expandedIntent = expandIntentForSearch(input);
+	const intent = stripResultCountLanguage(input.intent).trim();
 	url.searchParams.set("provider", "explore");
-	url.searchParams.set("q", clampUtf8Bytes(expandedIntent, ALGOLIA_QUERY_MAX_BYTES));
+	url.searchParams.set("q", clampUtf8Bytes(intent, ALGOLIA_QUERY_MAX_BYTES));
 	url.searchParams.set("page", "1");
 	url.searchParams.set("pageSize", String(searchPageSize(input)));
 	if (filters.discipline && shouldUseDisciplineFilter(filters.discipline))
@@ -444,7 +438,7 @@ function stripResultCountLanguage(intent: string): string {
 		.trim();
 }
 
-function shouldUseDisciplineFilter(discipline: string): boolean {
+export function shouldUseDisciplineFilter(discipline: string): boolean {
 	const normalized = normalizeDiscipline(discipline);
 	return !BROAD_DISCIPLINE_TERMS.some((term) => normalized.includes(term));
 }
@@ -519,13 +513,20 @@ export function mapSearchMentorsResponse(
 	response: SearchServiceResponse,
 	input: SearchMentorsInput,
 	trimToRows = true,
+	// The public search ranks deeper pages (`maxRows` overrides the
+	// max_results cap) and, with `roleDecided`, applies its own role policy, so
+	// the product-management fit here only orders, never drops. The domain fit
+	// still drops either way: a specialty request ("growth marketing") keeps
+	// excluding generalists. With `inferCountry: false` the country comes only
+	// from `filters`. Signed-in callers pass no options.
+	options: { maxRows?: number; roleDecided?: boolean; inferCountry?: boolean } = {},
 ): SearchMentorsOutput {
-	input = withInferredFilters(input);
+	input = withInferredFilters(input, options.inferCountry ?? true);
 	const domainRule = domainFitRuleFor(input);
-	const resultCount = resultMaxResults(input, domainRule);
+	const resultCount = options.maxRows ?? resultMaxResults(input, domainRule);
 	const candidates = (response.results ?? [])
 		.filter((mentor) => matchesRequestedCountry(mentor, input.filters?.country))
-		.filter((mentor) => matchesProductManagementFit(mentor, input))
+		.filter((mentor) => options.roleDecided || matchesProductManagementFit(mentor, input))
 		.filter((mentor) => matchesDomainFit(mentor, domainRule, input));
 	const mentors = rankMentorCandidates(candidates, domainRule, input)
 		.slice(0, resultCount)
@@ -843,45 +844,19 @@ function matchesMarketingDomainFit(
 		return false;
 	}
 
-	const titleBioStrongMatches = rule.strongTerms.filter((term) =>
-		includesTerm(text.titleBio, term),
-	);
-	if (titleBioStrongMatches.length > 0) {
-		return marketingDomainFitScore(text, rule, { intent: "" }) >= MIN_MARKETING_DOMAIN_SCORE;
-	}
-
-	const expertiseStrongMatches = rule.strongTerms.filter((term) =>
-		includesTerm(text.expertise, term),
-	);
-	if (expertiseStrongMatches.length > 0) {
-		return marketingDomainFitScore(text, rule, { intent: "" }) >= MIN_MARKETING_DOMAIN_SCORE;
-	}
-
-	const disciplineStrongMatches = rule.strongTerms.filter((term) =>
-		includesTerm(text.disciplines, term),
-	);
-	if (disciplineStrongMatches.length > 0) {
-		return marketingDomainFitScore(text, rule, { intent: "" }) >= MIN_MARKETING_DOMAIN_SCORE;
-	}
-
-	if (hasGrowthRoleSignal(text)) {
-		return marketingDomainFitScore(text, rule, { intent: "" }) >= MIN_MARKETING_DOMAIN_SCORE;
-	}
-
-	const expertiseHasGenericMarketing = includesTerm(text.expertise, "marketing");
-	if (expertiseHasGenericMarketing && hasMarketingCraftSignal(text.titleBio)) {
-		return marketingDomainFitScore(text, rule, { intent: "" }) >= MIN_MARKETING_DOMAIN_SCORE;
-	}
-
-	const companyStrongMatches = rule.strongTerms.filter((term) =>
-		includesTerm(text.company, term),
-	);
-	const titleBioSupportingMatches = rule.supportingTerms.filter((term) =>
-		includesTerm(text.titleBio, term),
-	);
+	const isEligible =
+		rule.strongTerms.some(
+			(term) =>
+				includesTerm(text.titleBio, term) ||
+				includesTerm(text.expertise, term) ||
+				includesTerm(text.disciplines, term),
+		) ||
+		hasGrowthRoleSignal(text) ||
+		(includesTerm(text.expertise, "marketing") && hasMarketingCraftSignal(text.titleBio)) ||
+		(rule.strongTerms.some((term) => includesTerm(text.company, term)) &&
+			rule.supportingTerms.some((term) => includesTerm(text.titleBio, term)));
 	return (
-		companyStrongMatches.length > 0 &&
-		titleBioSupportingMatches.length > 0 &&
+		isEligible &&
 		marketingDomainFitScore(text, rule, { intent: "" }) >= MIN_MARKETING_DOMAIN_SCORE
 	);
 }
@@ -1021,13 +996,9 @@ async function searchMentorsByIntent(
 	input: SearchMentorsInput,
 ): Promise<SearchMentorsOutput> {
 	const baseUrl = env.SEARCH_SERVICE_URL as string;
-	const profileText = await getProfileTextForSearch(env, props).catch(() => "");
-	const searchInput = {
-		...input,
-		intent: combineIntentWithProfile(input.intent, profileText),
-	};
-
-	const firstResult = await fetchAndMapSearchMentors(baseUrl, props, searchInput, input);
+	// q is the intent alone: search-service keeps only its first 8 tokens and
+	// requires every one, so a stored-profile prefix crowded the request out.
+	const firstResult = await fetchAndMapSearchMentors(baseUrl, props, input, input);
 	let bestResult = firstResult;
 	const targetResultCount = resultMaxResults(input);
 	const shouldTopUpSparseResults = Boolean(
@@ -1043,14 +1014,10 @@ async function searchMentorsByIntent(
 	const relaxedInput = inputWithoutDiscipline(input);
 	let emptyRelaxedResult: SearchMentorsOutput | null = null;
 	if (relaxedInput) {
-		const relaxedSearchInput = {
-			...searchInput,
-			filters: relaxedInput.filters,
-		};
 		const relaxedResult = await fetchAndMapSearchMentors(
 			baseUrl,
 			props,
-			relaxedSearchInput,
+			relaxedInput,
 			relaxedInput,
 		);
 		if (relaxedResult.mentors.length > 0) {
@@ -1064,68 +1031,21 @@ async function searchMentorsByIntent(
 		}
 	}
 
-	if (!profileText.trim()) {
-		bestResult = await topUpWithCanonicalMarketing(
+	// Sequential: the second top-up runs only if the first left the set short.
+	for (const topUpInput of [marketingTopUpInput, productManagementTopUpInput]) {
+		bestResult = await topUpWithCanonicalInput(
 			baseUrl,
 			props,
 			input,
+			topUpInput(input),
 			bestResult,
 			targetResultCount,
 		);
-		bestResult = await topUpWithCanonicalProductManagement(
-			baseUrl,
-			props,
-			input,
-			bestResult,
-			targetResultCount,
-		);
-		if (bestResult.mentors.length > 0) return bestResult;
-		return emptyRelaxedResult
-			? { ...emptyRelaxedResult, relaxed_filters: ["discipline"] }
-			: firstResult;
 	}
-
-	const bareResult = await fetchAndMapSearchMentors(baseUrl, props, input, input);
-	if (bareResult.mentors.length > 0) {
-		bestResult = mergeSearchMentorOutputs(input, [
-			bestResult,
-			{ ...bareResult, relaxed_filters: ["profile_context"] },
-		]);
-		if (bestResult.mentors.length >= targetResultCount) return bestResult;
-	}
-
-	bestResult = await topUpWithCanonicalMarketing(
-		baseUrl,
-		props,
-		input,
-		bestResult,
-		targetResultCount,
-	);
-	bestResult = await topUpWithCanonicalProductManagement(
-		baseUrl,
-		props,
-		input,
-		bestResult,
-		targetResultCount,
-	);
-	if (bestResult.mentors.length >= targetResultCount) return bestResult;
-
-	if (!relaxedInput) {
-		return bestResult.mentors.length > 0
-			? bestResult
-			: { ...bareResult, relaxed_filters: ["profile_context"] };
-	}
-
-	const bareRelaxedResult = await fetchAndMapSearchMentors(
-		baseUrl,
-		props,
-		relaxedInput,
-		relaxedInput,
-	);
-	return mergeSearchMentorOutputs(input, [
-		bestResult,
-		{ ...bareRelaxedResult, relaxed_filters: ["profile_context", "discipline"] },
-	]);
+	if (bestResult.mentors.length > 0) return bestResult;
+	return emptyRelaxedResult
+		? { ...emptyRelaxedResult, relaxed_filters: ["discipline"] }
+		: firstResult;
 }
 
 // "mentors who work at Google": Algolia scores by matched words, so filler and
@@ -1159,7 +1079,7 @@ export function employerCandidate(intent: string): string {
 // not Databricks. "and" and legal suffixes are noise ("Johnson & Johnson",
 // "Google LLC"). Top-ups cover the near misses.
 const EMPLOYER_NOISE_TOKENS = new Set(["and", "inc", "llc", "ltd", "limited", "co", "corp", "corporation", "plc", "gmbh"]);
-function employerTokens(value: string): string {
+export function employerTokens(value: string): string {
 	return slugifyLiteralName(value)
 		.split("-")
 		.filter((word) => word && !EMPLOYER_NOISE_TOKENS.has(word))
@@ -1285,7 +1205,7 @@ async function searchLiteralNameViaExplore(
 // "Leeman", never "ann" inside "Joanne"). Two adjacent requested words may also
 // match one token together, because names get typed split where the profile
 // stores them joined ("Ria Santika" for "Riasantika").
-function nameContainsEveryWord(name: string, candidateName: string): boolean {
+export function nameContainsEveryWord(name: string, candidateName: string): boolean {
 	const nameTokens = slugifyLiteralName(name).split("-").filter(Boolean);
 	const words = slugifyLiteralName(candidateName).split("-").filter(Boolean);
 	if (nameTokens.length === 0 || words.length === 0) return false;
@@ -1300,7 +1220,7 @@ function nameContainsEveryWord(name: string, candidateName: string): boolean {
 	return true;
 }
 
-function literalNameCandidate(intent: string): string {
+export function literalNameCandidate(intent: string): string {
 	const requestIntent = currentRequestIntent(intent)
 		.replace(/[“”]/g, '"')
 		.replace(/[’]/g, "'")
@@ -1353,7 +1273,7 @@ function stripLiteralNameFiller(value: string): string {
 	return words.filter((word) => !LITERAL_NAME_STOP_WORDS.has(word.toLowerCase())).join(" ");
 }
 
-function slugifyLiteralName(value: string): string {
+export function slugifyLiteralName(value: string): string {
 	return value
 		.normalize("NFKD")
 		.replace(/[\u0300-\u036f]/g, "")
@@ -1416,46 +1336,6 @@ function mapLiteralProfileToSearchResult(
 		profile_photo_url: normalizeImageUrl(profileDetails.image),
 		why_match: "Exact ADPList mentor profile name match.",
 	};
-}
-
-function splitLabels(labels: string): string[] {
-	return labels ? labels.split(", ").filter(Boolean) : [];
-}
-
-async function topUpWithCanonicalMarketing(
-	baseUrl: string,
-	props: McpUserProps | undefined,
-	input: SearchMentorsInput,
-	bestResult: SearchMentorsOutput,
-	targetResultCount: number,
-): Promise<SearchMentorsOutput> {
-	const canonicalMarketingInput = marketingTopUpInput(input);
-	return topUpWithCanonicalInput(
-		baseUrl,
-		props,
-		input,
-		canonicalMarketingInput,
-		bestResult,
-		targetResultCount,
-	);
-}
-
-async function topUpWithCanonicalProductManagement(
-	baseUrl: string,
-	props: McpUserProps | undefined,
-	input: SearchMentorsInput,
-	bestResult: SearchMentorsOutput,
-	targetResultCount: number,
-): Promise<SearchMentorsOutput> {
-	const canonicalProductManagementInput = productManagementTopUpInput(input);
-	return topUpWithCanonicalInput(
-		baseUrl,
-		props,
-		input,
-		canonicalProductManagementInput,
-		bestResult,
-		targetResultCount,
-	);
 }
 
 async function topUpWithCanonicalInput(
@@ -1531,8 +1411,9 @@ function mergeSearchMentorOutputs(
 	};
 }
 
-function withInferredFilters(input: SearchMentorsInput): SearchMentorsInput {
-	const inferredCountry = input.filters?.country ?? inferCountryFromIntent(input.intent);
+function withInferredFilters(input: SearchMentorsInput, inferCountry = true): SearchMentorsInput {
+	const inferredCountry =
+		input.filters?.country ?? (inferCountry ? inferCountryFromIntent(input.intent) : undefined);
 	const inferredExperienceLevel =
 		input.filters?.experience_level ?? inferExperienceLevelFromIntent(input.intent);
 	if (!inferredCountry && !inferredExperienceLevel) return input;
@@ -1601,8 +1482,11 @@ function mentionsNonUsIntent(intent: string): boolean {
 }
 
 function inputWithoutDiscipline(input: SearchMentorsInput): SearchMentorsInput | null {
-	if (!input.filters?.discipline) return null;
-	const { discipline: _discipline, ...relaxedFilters } = input.filters;
+	return input.filters?.discipline ? omitDiscipline(input) : null;
+}
+
+function omitDiscipline(input: SearchMentorsInput): SearchMentorsInput {
+	const { discipline: _discipline, ...relaxedFilters } = input.filters ?? {};
 	return {
 		...input,
 		filters: Object.keys(relaxedFilters).length > 0 ? relaxedFilters : undefined,
@@ -1613,28 +1497,18 @@ function marketingTopUpInput(input: SearchMentorsInput): SearchMentorsInput | nu
 	const rule = domainFitRuleFor(input);
 	if (rule?.name !== "marketing") return null;
 	if (!GROWTH_MARKETING_TOP_UP_INTENT.test(input.intent)) return null;
-	const inferredInput = withInferredFilters(input);
-	const { discipline: _discipline, ...filtersWithoutDiscipline } =
-		inferredInput.filters ?? {};
 	return {
-		...inferredInput,
+		...omitDiscipline(withInferredFilters(input)),
 		intent:
 			"growth marketing acquisition retention lifecycle product marketing go-to-market demand generation",
-		filters:
-			Object.keys(filtersWithoutDiscipline).length > 0 ? filtersWithoutDiscipline : undefined,
 	};
 }
 
 function productManagementTopUpInput(input: SearchMentorsInput): SearchMentorsInput | null {
 	if (!hasProductManagementIntent(input)) return null;
-	const inferredInput = withInferredFilters(input);
-	const { discipline: _discipline, ...filtersWithoutDiscipline } =
-		inferredInput.filters ?? {};
 	return {
-		...inferredInput,
+		...omitDiscipline(withInferredFilters(input)),
 		intent: "product management product manager roadmap roadmapping product strategy prioritization product discovery",
-		filters:
-			Object.keys(filtersWithoutDiscipline).length > 0 ? filtersWithoutDiscipline : undefined,
 	};
 }
 

@@ -1,4 +1,5 @@
-import { asRecord, labelsOf, textOf } from "./profile.ts";
+import { asRecord, labelsOf, splitLabels, textOf, truncate } from "./profile.ts";
+import { orReadTimeout, READ_TIMEOUT_MS } from "./readTimeout.ts";
 
 export type GetMentorProfileInput = {
 	mentor_slug: string;
@@ -42,16 +43,18 @@ export function buildMentorProfileUrl(baseUrl: string, mentorSlug: string): stri
 	).toString();
 }
 
-export function buildMentorStatisticsUrl(baseUrl: string, userId: string): string {
+export function buildMentorStatisticsUrl(baseUrl: string, opts: { userId?: string; slug?: string }): string {
 	const url = new URL("/users/statistics", baseUrl);
-	url.searchParams.set("userId", userId);
+	if (opts.userId) url.searchParams.set("userId", opts.userId);
+	else if (opts.slug) url.searchParams.set("slug", opts.slug);
 	url.searchParams.set("type", "mentor");
 	return url.toString();
 }
 
-export function buildMentorReviewsUrl(baseUrl: string, userId: string): string {
+export function buildMentorReviewsUrl(baseUrl: string, opts: { userId?: string; slug?: string }): string {
 	const url = new URL("/users/review", baseUrl);
-	url.searchParams.set("userId", userId);
+	if (opts.userId) url.searchParams.set("userId", opts.userId);
+	else if (opts.slug) url.searchParams.set("slug", opts.slug);
 	url.searchParams.set("type", "mentor");
 	url.searchParams.set("target", "for");
 	url.searchParams.set("limit", String(MAX_REVIEWS));
@@ -71,24 +74,36 @@ export async function getMentorProfile(
 	const slug = mentorSlugFromInput(input.mentor_slug);
 	if (!slug) throw new Error("mentor_slug is required");
 
-	const profileResponse = await fetch(buildMentorProfileUrl(baseUrl, slug), {
-		headers: { Accept: "application/json" },
-	});
+	const signal = AbortSignal.timeout(READ_TIMEOUT_MS);
+	const profileResponse = await orReadTimeout(
+		signal,
+		"mentor profile lookup",
+		fetch(buildMentorProfileUrl(baseUrl, slug), {
+			headers: { Accept: "application/json" },
+			signal,
+		}),
+	);
 	if (profileResponse.status === 404) {
 		throw new Error(`No ADPList mentor found for slug "${slug}".`);
 	}
 	if (!profileResponse.ok) {
 		throw new Error(`mentor profile lookup returned HTTP ${profileResponse.status}`);
 	}
-	const data = asRecord(((await profileResponse.json()) as { data?: unknown }).data);
+	const profileBody = (await orReadTimeout(
+		signal,
+		"mentor profile lookup",
+		profileResponse.json(),
+	)) as { data?: unknown };
+	const data = asRecord(profileBody.data);
 	if (Object.keys(data).length === 0) {
 		throw new Error(`No ADPList mentor found for slug "${slug}".`);
 	}
 
+	// ADPLIST-4485b: public profile no longer returns userId; resolve stats by slug.
 	const userId = typeof data.userId === "string" ? data.userId : "";
 	const [stats, recentReviews] = await Promise.all([
-		userId ? fetchMentorStats(baseUrl, userId) : NO_STATS,
-		userId ? fetchMentorReviews(baseUrl, userId) : Promise.resolve([]),
+		fetchMentorStats(baseUrl, { userId: userId || undefined, slug }),
+		fetchMentorReviews(baseUrl, { userId: userId || undefined, slug }),
 	]);
 
 	const profile = asRecord(data.profile);
@@ -118,7 +133,7 @@ export async function getMentorProfile(
 		disciplines: splitLabels(labelsOf(experiences.disciplines)),
 		languages: splitLabels(labelsOf(preferences.languages)),
 		open_to: splitLabels(labelsOf(preferences.openTo ?? preferences.interests)),
-		on_break: is.onBreak === true,
+		on_break: is.onBreak === true || data.onBreakReturnDate != null,
 		experience_level: labelsOf(experiences.experienceLevel),
 		stats,
 		recent_reviews: recentReviews,
@@ -138,15 +153,14 @@ export function mentorSlugFromInput(value: string): string {
 	}
 }
 
-const NO_STATS = Promise.resolve({ average_rating: null, reviews_count: null });
-
 async function fetchMentorStats(
 	baseUrl: string,
-	userId: string,
+	opts: { userId?: string; slug: string },
 ): Promise<GetMentorProfileOutput["stats"]> {
 	try {
-		const response = await fetch(buildMentorStatisticsUrl(baseUrl, userId), {
+		const response = await fetch(buildMentorStatisticsUrl(baseUrl, opts), {
 			headers: { Accept: "application/json" },
+			signal: AbortSignal.timeout(READ_TIMEOUT_MS),
 		});
 		if (!response.ok) return { average_rating: null, reviews_count: null };
 		const body = (await response.json()) as {
@@ -167,11 +181,12 @@ async function fetchMentorStats(
 
 async function fetchMentorReviews(
 	baseUrl: string,
-	userId: string,
+	opts: { userId?: string; slug: string },
 ): Promise<MentorReviewSnippet[]> {
 	try {
-		const response = await fetch(buildMentorReviewsUrl(baseUrl, userId), {
+		const response = await fetch(buildMentorReviewsUrl(baseUrl, opts), {
 			headers: { Accept: "application/json" },
+			signal: AbortSignal.timeout(READ_TIMEOUT_MS),
 		});
 		if (!response.ok) return [];
 		const body = (await response.json()) as { data?: unknown };
@@ -198,13 +213,4 @@ async function fetchMentorReviews(
 function epochMillisToIso(value: unknown): string {
 	if (typeof value !== "number" || !Number.isFinite(value) || value <= 0) return "";
 	return new Date(value).toISOString();
-}
-
-function truncate(value: string, max: number): string {
-	if (value.length <= max) return value;
-	return `${value.slice(0, max - 1).trimEnd()}…`;
-}
-
-function splitLabels(labels: string): string[] {
-	return labels ? labels.split(", ").filter(Boolean) : [];
 }
