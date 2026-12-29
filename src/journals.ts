@@ -126,6 +126,8 @@ export type SearchJournalLearningsOutput = {
 	tags: string[];
 	since_iso?: string;
 	limit: number;
+	/** Set only when the search stopped at LEARNING_FETCH_LIMIT with journals left unsearched. */
+	truncated?: boolean;
 	source_priority: ["journal", "profile_context", "daily_notes", "sessions_supporting_evidence"];
 	fallback_allowed: boolean;
 };
@@ -217,6 +219,14 @@ export async function listJournals(
 	props: McpUserProps | undefined,
 	input: ListJournalsInput = {},
 ): Promise<ListJournalsOutput> {
+	return (await collectJournals(env, props, input)).output;
+}
+
+async function collectJournals(
+	env: Env,
+	props: McpUserProps | undefined,
+	input: ListJournalsInput,
+): Promise<{ output: ListJournalsOutput; truncated: boolean }> {
 	const baseUrl = requireMeetingsServiceUrl(env);
 	requireAuthenticatedUser(props, "list_journals");
 	const limit = normalizeJournalLimit(input.limit);
@@ -262,13 +272,17 @@ export async function listJournals(
 	}
 
 	return {
-		journals: journals.slice(0, limit),
-		limit,
-		...(sinceIso ? { since_iso: sinceIso } : {}),
-		with_content: Boolean(input.with_content),
-		total_items: totalItems,
-		total_pages: totalPages,
-		pages_read: page - 1,
+		output: {
+			journals: journals.slice(0, limit),
+			limit,
+			...(sinceIso ? { since_iso: sinceIso } : {}),
+			with_content: Boolean(input.with_content),
+			total_items: totalItems,
+			total_pages: totalPages,
+			pages_read: page - 1,
+		},
+		// Matches were cut off, or the limit was reached with pages still unread.
+		truncated: journals.length > limit || page <= totalPages,
 	};
 }
 
@@ -280,7 +294,7 @@ export async function searchJournalLearnings(
 	requireAuthenticatedUser(props, "search_journal_learnings");
 	const limit = normalizeLearningLimit(input.limit);
 	const normalizedTags = normalizeTags(input.tags);
-	const journals = await listJournals(env, props, {
+	const { output: journals, truncated } = await collectJournals(env, props, {
 		limit: LEARNING_FETCH_LIMIT,
 		since_iso: input.since_iso,
 		with_content: true,
@@ -290,18 +304,22 @@ export async function searchJournalLearnings(
 		journalMatchesLearningFilters(journal, terms, normalizedTags),
 	);
 	const learnings = filteredJournals.flatMap(extractLearningsFromJournal).slice(0, limit);
+	const message =
+		learnings.length > 0
+			? "Curated ADPList learnings from journal/session-summary artifacts. Use these as the primary answer; sessions should only be cited as supporting evidence if separately requested."
+			: "I don't have curated journal learnings for this ADPList query yet. I found no matching journal learning entries; ask before extracting candidate learnings from raw sessions instead of silently substituting session history.";
 	return {
 		learnings,
-		message:
-			learnings.length > 0
-				? "Curated ADPList learnings from journal/session-summary artifacts. Use these as the primary answer; sessions should only be cited as supporting evidence if separately requested."
-				: "I don't have curated journal learnings for this ADPList query yet. I found no matching journal learning entries; ask before extracting candidate learnings from raw sessions instead of silently substituting session history.",
+		message: truncated
+			? `${message} This search stopped after ${LEARNING_FETCH_LIMIT} journals with more left unsearched, so matching learnings may be missing.`
+			: message,
 		...(input.query ? { query: input.query } : {}),
 		...(input.project ? { project: input.project } : {}),
 		...(input.area ? { area: input.area } : {}),
 		tags: normalizedTags,
 		...(journals.since_iso ? { since_iso: journals.since_iso } : {}),
 		limit,
+		...(truncated ? { truncated } : {}),
 		source_priority: [
 			"journal",
 			"profile_context",
