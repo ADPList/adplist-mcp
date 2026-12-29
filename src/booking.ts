@@ -1,3 +1,4 @@
+import { SessionChoiceRequiredError, type SessionTypeOption } from "./errors.ts";
 import type { McpUserProps } from "./types";
 
 export type ListAvailabilityInput = {
@@ -8,6 +9,7 @@ export type ListAvailabilityInput = {
 export type BookSessionInput = {
 	mentor_slug: string;
 	slot_iso: string;
+	session_type_id?: string;
 	user_confirmed: true;
 	note: string;
 	queryID?: string;
@@ -30,6 +32,10 @@ type AvailabilityResponse = {
 	sessions?: AvailabilitySession[];
 };
 
+type SessionDetailsResponse = {
+	session?: { title?: unknown; duration?: unknown };
+};
+
 type CreateMeetingResponse = {
 	meetingId?: string;
 	status?: string;
@@ -41,10 +47,12 @@ type CreateMeetingResponse = {
 
 export type AvailableSlot = {
 	mentor_slug: string;
-	session_id: string;
+	// Both absent when several session types share the start time: no single
+	// type's ID or duration describes the slot.
+	session_id?: string;
+	duration_minutes?: number;
 	slot_iso: string;
 	slot_local_display: string;
-	duration_minutes: number;
 };
 
 export type ListAvailabilityOutput = {
@@ -63,6 +71,7 @@ export type BookSessionOutput = {
 const DEFAULT_DAYS = 30;
 const MAX_DAYS = 30;
 const MAX_SLOTS = 20;
+const SESSION_DETAILS_TIMEOUT_MS = 5_000;
 
 export function normalizeAvailabilityDays(days: number | undefined): number {
 	if (days === undefined || !Number.isFinite(days)) return DEFAULT_DAYS;
@@ -95,28 +104,33 @@ export function mapAvailabilityResponse(
 	// Every session type repeats the same start times, so without dedupe the
 	// widget shows identical unlabeled slot buttons. Dedupe before the
 	// MAX_SLOTS slice so the cap applies to distinct times.
-	const seenEpochs = new Set<number>();
-	const dedupedSlots = allSlots.filter(({ slot }) => {
+	const slotsByEpoch = new Map<number, (typeof allSlots)[number] & { shared: boolean }>();
+	for (const { session, slot } of allSlots) {
 		const epoch = Number(slot.startEpoch);
-		if (seenEpochs.has(epoch)) return false;
-		seenEpochs.add(epoch);
-		return true;
-	});
+		const seen = slotsByEpoch.get(epoch);
+		if (!seen) slotsByEpoch.set(epoch, { session, slot, shared: false });
+		else if (seen.session.sessionId !== session.sessionId) seen.shared = true;
+	}
+	const dedupedSlots = [...slotsByEpoch.values()];
 
-	const slots = dedupedSlots.slice(0, MAX_SLOTS).map(({ session, slot }) => {
+	const slots = dedupedSlots.slice(0, MAX_SLOTS).map(({ session, slot, shared }) => {
 		const startEpoch = Number(slot.startEpoch);
 		const endEpoch = isFiniteEpoch(slot.endEpoch)
 			? Number(slot.endEpoch)
 			: startEpoch + 30 * 60;
 		return {
 			mentor_slug: mentorSlug,
-			session_id: session.sessionId!,
+			...(shared
+				? {}
+				: {
+						session_id: session.sessionId!,
+						duration_minutes: Math.max(1, Math.round((endEpoch - startEpoch) / 60)),
+					}),
 			slot_iso: new Date(startEpoch * 1000).toISOString(),
 			slot_local_display: formatSlotLocalDisplay(
 				startEpoch,
 				session.callerTimezone || timezone,
 			),
-			duration_minutes: Math.max(1, Math.round((endEpoch - startEpoch) / 60)),
 		};
 	});
 
@@ -143,7 +157,13 @@ export async function bookSession(
 		throw new Error("book_session requires an authenticated ADPList user");
 
 	const slotIso = normalizeSlotIso(input.slot_iso);
-	const sessionId = await findSessionIdForSlot(env, props, input.mentor_slug, slotIso);
+	const sessionId = await findSessionIdForSlot(
+		env,
+		props,
+		input.mentor_slug,
+		slotIso,
+		input.session_type_id,
+	);
 	const createResponse = await fetch(buildCreateMeetingUrl(baseUrl), {
 		method: "POST",
 		headers: { ...buildHeaders(props), "Content-Type": "application/json" },
@@ -182,31 +202,70 @@ export async function bookSession(
 	};
 }
 
+// Returns only a session type the caller named. Without one it always throws,
+// even if a single type is left: the user may have picked a time for a type that
+// has since gone.
 async function findSessionIdForSlot(
 	env: Env,
 	props: McpUserProps,
 	mentorSlug: string,
 	slotIso: string,
+	sessionTypeId?: string,
 ): Promise<string> {
 	const targetEpoch = Math.floor(new Date(slotIso).getTime() / 1000);
 	const availability = await fetchAvailability(env, props, {
 		mentor_slug: mentorSlug,
 		days: MAX_DAYS,
 	});
-	const exactSlot = (availability.sessions ?? [])
-		.flatMap((session) => (session.slots ?? []).map((slot) => ({ session, slot })))
-		.find(
-			({ session, slot }) =>
-				session.sessionId &&
-				isFiniteEpoch(slot.startEpoch) &&
-				Number(slot.startEpoch) === targetEpoch,
-		);
-	if (!exactSlot) {
+	const offered = new Set<string>();
+	for (const { sessionId, slots } of availability.sessions ?? []) {
+		if (sessionId && slots?.some(({ startEpoch }) => startEpoch === targetEpoch)) {
+			offered.add(sessionId);
+		}
+	}
+	if (offered.size === 0 || (sessionTypeId && !offered.has(sessionTypeId))) {
 		throw new Error(
 			"Selected slot is no longer available. Ask the user to choose a fresh slot from list_availability.",
 		);
 	}
-	return exactSlot.session.sessionId!;
+	if (!sessionTypeId) {
+		throw new SessionChoiceRequiredError(
+			await Promise.all([...offered].map((id) => describeSessionType(env, props, id))),
+		);
+	}
+	return sessionTypeId;
+}
+
+// Availability has no titles, and its slots are fixed 15-minute cells rather than
+// the session's length, so both come from the session type itself. Anything that
+// cannot be loaded is left out, not guessed.
+async function describeSessionType(
+	env: Env,
+	props: McpUserProps,
+	sessionTypeId: string,
+): Promise<SessionTypeOption> {
+	const option: SessionTypeOption = { session_type_id: sessionTypeId };
+	try {
+		const url = new URL(
+			`/sessions/${encodeURIComponent(sessionTypeId)}`,
+			env.MEETINGS_SERVICE_URL,
+		);
+		const response = await fetch(url.toString(), {
+			headers: buildHeaders(props),
+			signal: AbortSignal.timeout(SESSION_DETAILS_TIMEOUT_MS),
+		});
+		if (!response.ok) return option;
+		const { session } = (await response.json()) as SessionDetailsResponse;
+		if (typeof session?.title === "string" && session.title.trim()) {
+			option.title = session.title.trim();
+		}
+		if (typeof session?.duration === "number" && session.duration > 0) {
+			option.duration_minutes = session.duration;
+		}
+	} catch {
+		// The choice error still goes out, without these details.
+	}
+	return option;
 }
 
 async function fetchAvailability(

@@ -1,6 +1,6 @@
 // Property test for fix c8583c8 (ADPLIST-3201): availability slot dedupe.
-// Property: mapAvailabilityResponse leaves no duplicate start time, keeps the
-// first-seen session for each start, covers every input start (up to the
+// Property: mapAvailabilityResponse leaves no duplicate start time, names the
+// session only when a single session type offers the start, covers every input start (up to the
 // 20-slot cap, in ascending order), and is idempotent on its own output.
 import assert from "node:assert/strict";
 import test from "node:test";
@@ -43,12 +43,12 @@ function toResponse(output) {
 	};
 }
 
-test("mapAvailabilityResponse dedupe is idempotent, first-seen, and complete (property)", () => {
+test("mapAvailabilityResponse dedupe is idempotent, unambiguous, and complete (property)", () => {
 	fc.assert(
 		fc.property(responseArb, (response) => {
 			const result = mapAvailabilityResponse("mentor-slug", response);
 
-			// First session type to offer a start time owns it.
+			// A start time has an owner only while one session type offers it.
 			const firstSeen = new Map();
 			for (const session of response.sessions) {
 				for (const slot of session.slots) {
@@ -57,6 +57,8 @@ test("mapAvailabilityResponse dedupe is idempotent, first-seen, and complete (pr
 							session_id: session.sessionId,
 							duration_minutes: (slot.endEpoch - slot.startEpoch) / 60,
 						});
+					} else if (firstSeen.get(slot.startEpoch).session_id !== session.sessionId) {
+						firstSeen.set(slot.startEpoch, {});
 					}
 				}
 			}
@@ -78,8 +80,10 @@ test("mapAvailabilityResponse dedupe is idempotent, first-seen, and complete (pr
 				assert.equal(slot.duration_minutes, expected.duration_minutes);
 			}
 
-			const again = mapAvailabilityResponse("mentor-slug", toResponse(result));
-			assert.deepEqual(again.slots, result.slots);
+			// Shared starts name no session, so only the others can round-trip.
+			const owned = result.slots.filter((slot) => slot.session_id);
+			const again = mapAvailabilityResponse("mentor-slug", toResponse({ ...result, slots: owned }));
+			assert.deepEqual(again.slots, owned);
 			assert.equal(again.truncated, false);
 		}),
 		{ seed: 42, numRuns: 100 },

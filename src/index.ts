@@ -251,7 +251,7 @@ export class MyMCP extends McpAgent<Env, unknown, McpUserProps> {
 			"list_availability",
 			{
 				description:
-					"List a mentor's open ADPList booking slots over the next N days, by mentor slug. The days parameter defaults to 30 so that mentors with sparse near-term availability are not reported as unavailable. Returns at most 20 slots, each as a UTC timestamp plus a localized display string.",
+					"List a mentor's open ADPList booking slots over the next N days, by mentor slug. The days parameter defaults to 30 so that mentors with sparse near-term availability are not reported as unavailable. Returns at most 20 slots, each as a UTC timestamp plus a localized display string. A slot offered by a single session type includes its session_id; a slot shared by several session types has no session_id or duration.",
 				_meta: appToolMeta(UI_RESOURCES.slotPicker),
 				annotations: {
 					title: "List mentor availability",
@@ -308,6 +308,14 @@ export class MyMCP extends McpAgent<Env, unknown, McpUserProps> {
 						.trim()
 						.min(1)
 						.describe("UTC ISO 8601 slot returned by list_availability."),
+					session_type_id: z
+						.string()
+						.trim()
+						.min(1)
+						.optional()
+						.describe(
+							"Session type to book: the slot's session_id from list_availability, or the session_type_id the user chose from a SESSION_CHOICE_REQUIRED error. If omitted, nothing is booked and that error lists the session types offered at this time, with title and duration where available.",
+						),
 					user_confirmed: z
 						.literal(true)
 						.describe(

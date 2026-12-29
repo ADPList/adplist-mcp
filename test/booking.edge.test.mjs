@@ -7,6 +7,7 @@ const props = { cognitoAccessToken: "oid" };
 const input = {
 	mentor_slug: "mentor",
 	slot_iso: "2023-11-15T00:13:20+02:00",
+	session_type_id: "second",
 	note: "  Goals  ",
 	user_confirmed: true,
 };
@@ -81,7 +82,7 @@ test("booking rejects an invalid datetime or missing credentials before availabi
 	assert.equal(request.mock.callCount(), 0);
 });
 
-test("offset-equivalent booking uses the first eligible session, trims the note and omits empty attribution", async (t) => {
+test("offset-equivalent booking uses the named session type, trims the note and omits empty attribution", async (t) => {
 	const request = mockBooking(
 		t,
 		Response.json({ meetingId: "id", autoAccepted: true, status: "AWAITING_CONFIRMATION" }),
@@ -91,7 +92,7 @@ test("offset-equivalent booking uses the first eligible session, trims the note 
 	assert.equal(result.expected_confirmation_time, "confirmed immediately");
 	assert.equal(request.mock.callCount(), 2);
 	assert.deepEqual(JSON.parse(request.mock.calls[1].arguments[1].body), {
-		sessionId: "first",
+		sessionId: "second",
 		message: "Goals",
 		startDateTime: 1700000000,
 		source: "mcp",

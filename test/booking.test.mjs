@@ -95,8 +95,8 @@ test("mapAvailabilityResponse dedupes identical start times across session types
 	assert.equal(result.truncated, false);
 	const uniqueIsoTimes = new Set(result.slots.map((slot) => slot.slot_iso));
 	assert.equal(uniqueIsoTimes.size, 15);
-	// First occurrence wins: every kept slot belongs to the first session type.
-	assert.ok(result.slots.every((slot) => slot.session_id === "session-a"));
+	// No single session type describes a shared time, so none is named.
+	assert.ok(result.slots.every((slot) => !("session_id" in slot) && !("duration_minutes" in slot)));
 });
 
 test("mapAvailabilityResponse dedupes and truncates when deduped count exceeds MAX_SLOTS", () => {
@@ -174,6 +174,7 @@ test("bookSession refreshes availability and posts source mcp plus queryID", asy
 			{
 				mentor_slug: "mentor",
 				slot_iso: "2023-11-14T22:13:20.000Z",
+				session_type_id: "session-1",
 				note: "I would love help with product strategy.",
 				queryID: "algolia-query-id",
 			},
@@ -228,6 +229,7 @@ test("bookSession validates against full availability even when list output woul
 			{
 				mentor_slug: "mentor",
 				slot_iso: new Date((1_700_000_000 + 24 * 1_800) * 1000).toISOString(),
+				session_type_id: "dense-session",
 				note: "Help",
 			},
 		);
@@ -259,4 +261,115 @@ test("bookSession refuses stale slots before creating a booking", async () => {
 	} finally {
 		globalThis.fetch = originalFetch;
 	}
+});
+
+const SHARED_START = 1_700_000_000;
+const env = { MEETINGS_SERVICE_URL: "https://meetings.example" };
+const props = { userId: "u1", email: null, scopes: [], cognitoAccessToken: "token" };
+const SESSION_DETAILS = {
+	short: { title: "Career chat", duration: 30 },
+	long: { title: "Portfolio review", duration: 60 },
+};
+const knownDetails = (id) => Response.json({ session: SESSION_DETAILS[id] });
+
+// Each availability call returns the next list of session types; the last one repeats.
+// meetings-service slots are 15-minute cells whatever the session's duration.
+function mockMeetings(t, availability, details = knownDetails) {
+	let call = 0;
+	return t.mock.method(globalThis, "fetch", async (url, init = {}) => {
+		if (init.method === "POST") {
+			return Response.json({ meetingId: "meeting-1", status: "AWAITING_CONFIRMATION" });
+		}
+		const { pathname } = new URL(url);
+		if (pathname.startsWith("/sessions/")) {
+			assert.equal(init.headers.Authorization, "Bearer token");
+			return details(pathname.slice("/sessions/".length));
+		}
+		const ids = availability[Math.min(call++, availability.length - 1)];
+		return Response.json({
+			timezone: "UTC",
+			sessions: ids.map((sessionId) => ({
+				sessionId,
+				slots: [{ startEpoch: SHARED_START, endEpoch: SHARED_START + 900 }],
+			})),
+		});
+	});
+}
+
+const postsOf = (request) =>
+	request.mock.calls.filter((call) => call.arguments[1]?.method === "POST");
+
+const book = (slot_iso, session_type_id) =>
+	bookSession(env, props, {
+		mentor_slug: "mentor",
+		slot_iso,
+		session_type_id,
+		note: "Help",
+		user_confirmed: true,
+	});
+
+for (const type of ["short", "long"]) {
+	test(`bookSession books the requested "${type}" type when two share a start time`, async (t) => {
+		const request = mockMeetings(t, [["short", "long"]]);
+		await book("2023-11-14T22:13:20.000Z", type);
+		const posts = postsOf(request);
+		assert.equal(posts.length, 1);
+		assert.equal(JSON.parse(posts[0].arguments[1].body).sessionId, type);
+	});
+}
+
+test("bookSession returns the titled options and posts nothing when no type is named", async (t) => {
+	const request = mockMeetings(t, [["short", "long"]]);
+	await assert.rejects(book("2023-11-14T22:13:20.000Z"), {
+		name: "SessionChoiceRequiredError",
+		options: [
+			{ session_type_id: "short", title: "Career chat", duration_minutes: 30 },
+			{ session_type_id: "long", title: "Portfolio review", duration_minutes: 60 },
+		],
+	});
+	assert.equal(postsOf(request).length, 0);
+});
+
+test("bookSession rejects a listed type that is gone by booking time instead of booking the one left", async (t) => {
+	const request = mockMeetings(t, [["short"], ["long"]]);
+	const { slots } = await listAvailability(env, props, { mentor_slug: "mentor" });
+	assert.equal(slots[0].session_id, "short");
+	await assert.rejects(book(slots[0].slot_iso, slots[0].session_id), /no longer available/);
+	assert.equal(postsOf(request).length, 0);
+});
+
+test("bookSession still asks when a shared time is down to one type by booking time", async (t) => {
+	const request = mockMeetings(t, [["short", "long"], ["long"]]);
+	const { slots } = await listAvailability(env, props, { mentor_slug: "mentor" });
+	assert.equal(slots[0].session_id, undefined);
+	await assert.rejects(book(slots[0].slot_iso, slots[0].session_id), {
+		name: "SessionChoiceRequiredError",
+		options: [{ session_type_id: "long", title: "Portfolio review", duration_minutes: 60 }],
+	});
+	assert.equal(postsOf(request).length, 0);
+});
+
+for (const [failure, failed] of [
+	["an HTTP error", () => Response.json({ message: "no" }, { status: 500 })],
+	["a network error", () => Promise.reject(new TypeError("fetch failed"))],
+	["malformed details", () => Response.json({ session: { title: " ", duration: "60" } })],
+]) {
+	test(`the choice error omits unknown title and duration after ${failure}`, async (t) => {
+		const request = mockMeetings(t, [["short", "long"]], (id) =>
+			id === "long" ? failed() : knownDetails(id),
+		);
+		await assert.rejects(book("2023-11-14T22:13:20.000Z"), {
+			name: "SessionChoiceRequiredError",
+			options: [
+				{ session_type_id: "short", title: "Career chat", duration_minutes: 30 },
+				{ session_type_id: "long" },
+			],
+		});
+		assert.equal(postsOf(request).length, 0);
+	});
+}
+
+test("book_session accepts an optional session_type_id", () => {
+	const tool = indexSource.slice(indexSource.indexOf('"book_session"'));
+	assert.match(tool, /session_type_id: z\s*\.string\(\)\s*\.trim\(\)\s*\.min\(1\)\s*\.optional\(\)/);
 });

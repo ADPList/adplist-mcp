@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
-import { formatToolError, toolResponse } from "../src/errors.ts";
+import { formatToolError, SessionChoiceRequiredError, toolResponse } from "../src/errors.ts";
 
 const indexSource = readFileSync(new URL("../src/index.ts", import.meta.url), "utf8");
 
@@ -29,6 +29,20 @@ test("SLOT_GONE tells the LLM to refresh availability before booking", () => {
 	assert.equal(result.error.code, "SLOT_GONE");
 	assert.equal(result.error.retryable, false);
 	assert.match(result.error.user_action, /list_availability/i);
+});
+
+test("SESSION_CHOICE_REQUIRED lists the options and tells the caller not to guess", () => {
+	const options = [
+		{ session_type_id: "a", title: "Career chat", duration_minutes: 30 },
+		{ session_type_id: "b" },
+	];
+	const { error } = formatToolError(new SessionChoiceRequiredError(options));
+	assert.equal(error.code, "SESSION_CHOICE_REQUIRED");
+	assert.equal(error.retryable, false);
+	assert.match(error.message, /Nothing was booked/);
+	assert.match(error.user_action, /session_type_id/);
+	assert.match(error.user_action, /Never guess/);
+	assert.deepEqual(error.details, { session_types: options });
 });
 
 test("RATE_LIMITED is retryable and preserves HTTP 429 detail", () => {
