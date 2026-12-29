@@ -69,6 +69,29 @@ test("a later journal page failure rejects partial results and falls back to a s
 	await assert.rejects(listJournals(env, props), /journals returned HTTP 503: busy$/);
 });
 
+test("a success response without usable JSON is an error, never an empty history", async (t) => {
+	const html = () =>
+		new Response("<!doctype html><html><body>Sign in</body></html>", {
+			status: 200,
+			headers: { "Content-Type": "text/html" },
+		});
+	const expected = /meetings-service journals returned a success response without usable JSON/;
+	let responses;
+	t.mock.method(globalThis, "fetch", async () => responses.shift());
+
+	responses = [html()];
+	await assert.rejects(listJournals(env, props), expected);
+
+	responses = [html()];
+	await assert.rejects(searchJournalLearnings(env, props), expected);
+
+	responses = [Response.json(null)];
+	await assert.rejects(listJournals(env, props), expected);
+
+	responses = [Response.json({ totalPages: 2, journals: [{ journalId: "first" }] }), html()];
+	await assert.rejects(listJournals(env, props), expected);
+});
+
 test("blank journal IDs stop locally and malformed success bodies fail before ownership checks", async (t) => {
 	const request = t.mock.method(globalThis, "fetch", async () => new Response("not JSON"));
 	await assert.rejects(readJournal(env, props, { journal_id: "  " }), /journal_id is required/);
