@@ -22,7 +22,9 @@ export type StructuredMcpError = {
 
 export type SessionTypeOption = {
 	session_type_id: string;
-	duration_minutes: number;
+	// Absent when the session type's details could not be loaded.
+	title?: string;
+	duration_minutes?: number;
 };
 
 // Thrown before any booking is created, so the caller can choose and retry.
@@ -38,11 +40,14 @@ export class SessionChoiceRequiredError extends Error {
 
 export function formatToolError(error: unknown): StructuredMcpError {
 	if (error instanceof SessionChoiceRequiredError) {
+		const allTitled = error.options.every((option) => option.title);
 		return structuredError(
 			"SESSION_CHOICE_REQUIRED",
 			error.message,
-			false,
-			"Ask the user which session type to book, then call book_session again with that option's session_type_id.",
+			!allTitled,
+			allTitled
+				? "Ask the user which session type to book, then call book_session again with that option's session_type_id."
+				: "Some session type titles could not be loaded. Retry book_session without session_type_id to load them, and only book a type the user has chosen by title.",
 			{ session_types: error.options },
 		);
 	}

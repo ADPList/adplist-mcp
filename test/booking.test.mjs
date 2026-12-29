@@ -261,20 +261,35 @@ test("bookSession refuses stale slots before creating a booking", async () => {
 	}
 });
 
-function mockSharedStart(t) {
+const SESSION_DETAILS = {
+	short: { title: "Career chat", duration: 30 },
+	long: { title: "Portfolio review", duration: 60 },
+};
+
+const knownDetails = (id) => Response.json({ session: SESSION_DETAILS[id] });
+
+// meetings-service returns 15-minute slots for every session type, whatever its duration.
+function mockSharedStart(t, sessionDetails = knownDetails) {
 	const startEpoch = 1_700_000_000;
-	return t.mock.method(globalThis, "fetch", async (_url, init = {}) =>
-		init.method === "POST"
-			? Response.json({ meetingId: "meeting-1", status: "AWAITING_CONFIRMATION" })
-			: Response.json({
-					timezone: "UTC",
-					sessions: [
-						{ sessionId: "short", slots: [{ startEpoch, endEpoch: startEpoch + 1_800 }] },
-						{ sessionId: "long", slots: [{ startEpoch, endEpoch: startEpoch + 3_600 }] },
-						{ sessionId: "other-time", slots: [{ startEpoch: startEpoch + 7_200 }] },
-					],
-				}),
-	);
+	const slotAt = (start) => ({ startEpoch: start, endEpoch: start + 900 });
+	return t.mock.method(globalThis, "fetch", async (url, init = {}) => {
+		if (init.method === "POST") {
+			return Response.json({ meetingId: "meeting-1", status: "AWAITING_CONFIRMATION" });
+		}
+		const { pathname } = new URL(url);
+		if (pathname.startsWith("/sessions/")) {
+			assert.equal(init.headers.Authorization, "Bearer token");
+			return sessionDetails(pathname.slice("/sessions/".length));
+		}
+		return Response.json({
+			timezone: "UTC",
+			sessions: [
+				{ sessionId: "short", slots: [slotAt(startEpoch)] },
+				{ sessionId: "long", slots: [slotAt(startEpoch)] },
+				{ sessionId: "other-time", slots: [slotAt(startEpoch + 7_200)] },
+			],
+		});
+	});
 }
 
 const postsOf = (request) =>
@@ -298,12 +313,32 @@ test("bookSession asks for a choice and posts nothing when session types share a
 	await assert.rejects(bookSharedStart(), {
 		name: "SessionChoiceRequiredError",
 		options: [
-			{ session_type_id: "short", duration_minutes: 30 },
-			{ session_type_id: "long", duration_minutes: 60 },
+			{ session_type_id: "short", title: "Career chat", duration_minutes: 30 },
+			{ session_type_id: "long", title: "Portfolio review", duration_minutes: 60 },
 		],
 	});
 	assert.equal(postsOf(request).length, 0);
 });
+
+for (const [failure, failedDetails] of [
+	["an HTTP error", () => Response.json({ message: "Error getting session" }, { status: 500 })],
+	["a network error", () => Promise.reject(new TypeError("fetch failed"))],
+	["malformed details", () => Response.json({ session: { title: " ", duration: "60" } })],
+]) {
+	test(`bookSession posts nothing and omits unknown details after ${failure}`, async (t) => {
+		const request = mockSharedStart(t, (id) =>
+			id === "long" ? failedDetails() : knownDetails(id),
+		);
+		await assert.rejects(bookSharedStart(), {
+			name: "SessionChoiceRequiredError",
+			options: [
+				{ session_type_id: "short", title: "Career chat", duration_minutes: 30 },
+				{ session_type_id: "long" },
+			],
+		});
+		assert.equal(postsOf(request).length, 0);
+	});
+}
 
 for (const session_type_id of ["short", "long"]) {
 	test(`bookSession books the requested "${session_type_id}" type at a shared start time`, async (t) => {

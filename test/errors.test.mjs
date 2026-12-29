@@ -33,8 +33,8 @@ test("SLOT_GONE tells the LLM to refresh availability before booking", () => {
 
 test("SESSION_CHOICE_REQUIRED returns the session types to choose from", async () => {
 	const options = [
-		{ session_type_id: "a", duration_minutes: 30 },
-		{ session_type_id: "b", duration_minutes: 60 },
+		{ session_type_id: "a", title: "Career chat", duration_minutes: 30 },
+		{ session_type_id: "b", title: "Portfolio review", duration_minutes: 60 },
 	];
 	const response = await toolResponse(async () => {
 		throw new SessionChoiceRequiredError(options);
@@ -45,6 +45,18 @@ test("SESSION_CHOICE_REQUIRED returns the session types to choose from", async (
 	assert.equal(error.retryable, false);
 	assert.match(error.user_action, /session_type_id/);
 	assert.deepEqual(error.details, { session_types: options });
+});
+
+test("SESSION_CHOICE_REQUIRED asks for a retry when a session type has no title", () => {
+	const { error } = formatToolError(
+		new SessionChoiceRequiredError([
+			{ session_type_id: "a", title: "Career chat", duration_minutes: 30 },
+			{ session_type_id: "b" },
+		]),
+	);
+	assert.equal(error.code, "SESSION_CHOICE_REQUIRED");
+	assert.equal(error.retryable, true);
+	assert.match(error.user_action, /could not be loaded/);
 });
 
 test("RATE_LIMITED is retryable and preserves HTTP 429 detail", () => {

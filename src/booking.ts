@@ -1,4 +1,4 @@
-import { SessionChoiceRequiredError } from "./errors.ts";
+import { SessionChoiceRequiredError, type SessionTypeOption } from "./errors.ts";
 import type { McpUserProps } from "./types";
 
 export type ListAvailabilityInput = {
@@ -30,6 +30,10 @@ type AvailabilitySession = {
 type AvailabilityResponse = {
 	timezone?: string;
 	sessions?: AvailabilitySession[];
+};
+
+type SessionDetailsResponse = {
+	session?: { title?: unknown; duration?: unknown };
 };
 
 type CreateMeetingResponse = {
@@ -65,6 +69,7 @@ export type BookSessionOutput = {
 const DEFAULT_DAYS = 30;
 const MAX_DAYS = 30;
 const MAX_SLOTS = 20;
+const SESSION_DETAILS_TIMEOUT_MS = 5_000;
 
 export function normalizeAvailabilityDays(days: number | undefined): number {
 	if (days === undefined || !Number.isFinite(days)) return DEFAULT_DAYS;
@@ -107,6 +112,9 @@ export function mapAvailabilityResponse(
 
 	const slots = dedupedSlots.slice(0, MAX_SLOTS).map(({ session, slot }) => {
 		const startEpoch = Number(slot.startEpoch);
+		const endEpoch = isFiniteEpoch(slot.endEpoch)
+			? Number(slot.endEpoch)
+			: startEpoch + 30 * 60;
 		return {
 			mentor_slug: mentorSlug,
 			session_id: session.sessionId!,
@@ -115,7 +123,7 @@ export function mapAvailabilityResponse(
 				startEpoch,
 				session.callerTimezone || timezone,
 			),
-			duration_minutes: slotDurationMinutes(slot),
+			duration_minutes: Math.max(1, Math.round((endEpoch - startEpoch) / 60)),
 		};
 	});
 
@@ -200,17 +208,13 @@ async function findSessionIdForSlot(
 		days: MAX_DAYS,
 	});
 	// One entry per session type that offers this start time.
-	const matches = new Map<string, AvailabilitySlot>();
+	const matches = new Set<string>();
 	for (const { sessionId, slots } of availability.sessions ?? []) {
-		if (!sessionId || matches.has(sessionId)) continue;
-		if (sessionTypeId && sessionId !== sessionTypeId) continue;
-		const slot = slots?.find(
-			({ startEpoch }) => isFiniteEpoch(startEpoch) && startEpoch === targetEpoch,
-		);
-		if (slot) matches.set(sessionId, slot);
+		if (!sessionId || (sessionTypeId && sessionId !== sessionTypeId)) continue;
+		if (slots?.some(({ startEpoch }) => startEpoch === targetEpoch)) matches.add(sessionId);
 	}
 
-	const [sessionId] = matches.keys();
+	const [sessionId] = matches;
 	if (!sessionId) {
 		throw new Error(
 			"Selected slot is no longer available. Ask the user to choose a fresh slot from list_availability.",
@@ -218,13 +222,42 @@ async function findSessionIdForSlot(
 	}
 	if (matches.size > 1) {
 		throw new SessionChoiceRequiredError(
-			Array.from(matches, ([id, slot]) => ({
-				session_type_id: id,
-				duration_minutes: slotDurationMinutes(slot),
-			})),
+			await Promise.all(Array.from(matches, (id) => describeSessionType(env, props, id))),
 		);
 	}
 	return sessionId;
+}
+
+// Availability has no titles, and its slots are fixed-size start times whose
+// length is not the session's, so the choice needs the session type itself.
+// On failure the details are left out rather than guessed.
+async function describeSessionType(
+	env: Env,
+	props: McpUserProps,
+	sessionTypeId: string,
+): Promise<SessionTypeOption> {
+	const option: SessionTypeOption = { session_type_id: sessionTypeId };
+	try {
+		const url = new URL(
+			`/sessions/${encodeURIComponent(sessionTypeId)}`,
+			env.MEETINGS_SERVICE_URL,
+		);
+		const response = await fetch(url.toString(), {
+			headers: buildHeaders(props),
+			signal: AbortSignal.timeout(SESSION_DETAILS_TIMEOUT_MS),
+		});
+		if (!response.ok) return option;
+		const { session } = (await response.json()) as SessionDetailsResponse;
+		if (typeof session?.title === "string" && session.title.trim()) {
+			option.title = session.title.trim();
+		}
+		if (isFiniteEpoch(session?.duration) && session.duration > 0) {
+			option.duration_minutes = session.duration;
+		}
+	} catch {
+		// Still a choice error: the booking must not go ahead without the details.
+	}
+	return option;
 }
 
 async function fetchAvailability(
@@ -287,11 +320,6 @@ function formatSlotLocalDisplay(epochSeconds: number, timezone: string): string 
 
 function toDateParam(date: Date): string {
 	return date.toISOString().slice(0, 10);
-}
-
-function slotDurationMinutes(slot: AvailabilitySlot): number {
-	if (!isFiniteEpoch(slot.startEpoch) || !isFiniteEpoch(slot.endEpoch)) return 30;
-	return Math.max(1, Math.round((slot.endEpoch - slot.startEpoch) / 60));
 }
 
 function isFiniteEpoch(value: unknown): value is number {
