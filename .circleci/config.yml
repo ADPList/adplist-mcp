@@ -20,17 +20,8 @@ jobs:
           key: *modules-key
           paths:
             - node_modules
-      # Same job, so there is no second container to start. Either failure fails the step.
-      - run:
-          name: Type check and tests
-          command: |
-            npm run type-check > /tmp/type-check.log 2>&1 &
-            type_check=$!
-            status=0
-            npm test || status=$?
-            wait "$type_check" || status=$?
-            cat /tmp/type-check.log
-            exit "$status"
+      - run: npm run type-check
+      - run: npm test
 
 workflows:
   test:
