@@ -75,13 +75,20 @@ for (const [name, read] of READS) {
 
 test("getMentorProfile still returns the profile when stats and reviews hang", async (t) => {
 	shortenTimeouts(t);
-	t.mock.method(globalThis, "fetch", async (url, init) =>
-		String(url).includes("/users/profile/mentor/")
-			? Response.json({ data: { fullName: "Sarah Mentor" } })
-			: noResponse(url, init),
-	);
+	const hungSignals = [];
+	t.mock.method(globalThis, "fetch", async (url, init) => {
+		if (String(url).includes("/users/profile/mentor/")) {
+			return Response.json({ data: { fullName: "Sarah Mentor" } });
+		}
+		hungSignals.push(init?.signal);
+		return noResponse(url, init);
+	});
 
 	const profile = await getMentorProfile(env, { mentor_slug: "sarah" });
+	// Both lookups swallow errors, including the mock's own when it gets no signal,
+	// so the fallback values below do not prove that a timeout was set.
+	assert.equal(hungSignals.length, 2);
+	for (const signal of hungSignals) assert.equal(signal?.aborted, true);
 	assert.equal(profile.name, "Sarah Mentor");
 	assert.deepEqual(profile.stats, { average_rating: null, reviews_count: null });
 	assert.deepEqual(profile.recent_reviews, []);
