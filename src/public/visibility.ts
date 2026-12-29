@@ -199,6 +199,9 @@ export async function checkMentorVisibility(env: Env, slug: string): Promise<Vis
 		if (!displaySlug || !textOf(shown.fullName)) return FAILED;
 		const profile = shown.profile;
 		if (!profile || typeof profile !== "object" || Array.isArray(profile)) return FAILED;
+		// With the internal read down, this is the only slug an alias resolves to:
+		// an opt-out must win over `unreachable`.
+		if (denied.has(displaySlug.toLowerCase())) return HIDDEN;
 	}
 	if (!internal || !shown) return UNREACHABLE;
 	if (displaySlug.toLowerCase() !== canonical.toLowerCase()) return FAILED;

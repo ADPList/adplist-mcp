@@ -2417,6 +2417,68 @@ test("search with identity unreachable for only some candidates still returns th
 	});
 });
 
+test("a role search over several batches is UNAVAILABLE only when identity is unreachable for every batch", async () => {
+	// Twelve equally ranked designers: a batch of nine, then a batch of three.
+	const designers = Array.from({ length: 12 }, (_, index) => `batch${index}-google`);
+	const first = designers.slice(0, 9);
+	const second = designers.slice(9);
+	const mentors = Object.fromEntries(
+		designers.map((slug) => [slug, [slug, "Product Designer", "Google", [], []]]),
+	);
+	const search = { ...DEFAULT_SEARCH, Google: designers };
+	const run = async (down) => {
+		const calls = [];
+		const upstream = fakeUpstream({ search });
+		const flaky = unreachableFor(new Set(down), upstream);
+		const result = await withFetch(
+			(input, init) => {
+				const match = new URL(String(input)).pathname.match(/^\/internal\/users\/profile\/mentor\/(.+)$/);
+				if (match) calls.push(match[1]);
+				return flaky(input, init);
+			},
+			() => callTool("search_mentors", { query: "UX at Google", limit: 9 }),
+		);
+		assertPublicOutputClean(result);
+		return { body: result.body, checked: calls };
+	};
+	const slugsOf = ({ body }) => mentorsOf(body).map((mentor) => mentor.slug);
+
+	await withRoleMentors(mentors, async () => {
+		// Identity up: the first batch fills the limit, so the second is not checked.
+		const healthy = await run([]);
+		assert.deepEqual(slugsOf(healthy), first);
+		assert.deepEqual(healthy.checked, first);
+
+		// Three of the first batch down: the second batch fills their places.
+		const partial = await run(first.slice(0, 3));
+		assert.deepEqual(slugsOf(partial), [...first.slice(3), ...second]);
+		assert.deepEqual(partial.checked, designers);
+
+		// One whole batch down, either one: the other batch's mentors are returned.
+		const firstDown = await run(first);
+		assert.deepEqual(slugsOf(firstDown), second);
+		assert.deepEqual(firstDown.checked, designers);
+		const secondDown = await run([first[0], ...second]);
+		assert.deepEqual(slugsOf(secondDown), first.slice(1));
+		assert.deepEqual(secondDown.checked, designers);
+
+		// Every batch down: an outage, not an empty list.
+		const allDown = await run(designers);
+		assert.equal(errorCodeOf(allDown.body), "UNAVAILABLE");
+		assert.deepEqual(allDown.checked, designers);
+
+		// First batch down, second reachable but hidden: identity answered, so empty.
+		for (const slug of second) HIDDEN_OVERRIDES[slug] = { is: { suspended: true } };
+		try {
+			const restHidden = await run(first);
+			assert.deepEqual(slugsOf(restHidden), []);
+			assert.deepEqual(restHidden.checked, designers);
+		} finally {
+			for (const slug of second) delete HIDDEN_OVERRIDES[slug];
+		}
+	});
+});
+
 test("an unreachable name lookup falls through to the search and only errors if that is empty too", async () => {
 	const search = { ...DEFAULT_SEARCH, "Zed Unknown": ["bob-visible"], "Zed Nobody": ["jane-hidden"] };
 	const hits = [];
@@ -2545,6 +2607,23 @@ test("one read unreachable does not mask the other read proving the mentor hidde
 		assertPublicOutputClean(result);
 		assert.deepEqual(mentorsOf(result.body), []);
 	});
+});
+
+test("an alias of an opted-out mentor is NOT_FOUND, not UNAVAILABLE, while the internal read is down", async () => {
+	// alice-visible is requested; the public record's slug is on the kill list.
+	PUBLIC_OVERRIDES["alice-visible"] = { slug: "Denied-Mentor" };
+	try {
+		await withFetch(oneReadFails("internal", busy), async () => {
+			assert.deepEqual(await checkMentorVisibility(makeEnv(), "alice-visible"), { visible: false, failed: false });
+			const alias = await callTool("get_mentor_profile", { mentor_slug: "alice-visible" });
+			assertPublicOutputClean(alias);
+			assert.equal(errorCodeOf(alias.body), "NOT_FOUND");
+			const direct = await callTool("get_mentor_profile", { mentor_slug: "denied-mentor" });
+			assert.deepEqual(alias.body.result, direct.body.result);
+		});
+	} finally {
+		delete PUBLIC_OVERRIDES["alice-visible"];
+	}
 });
 
 test("a body read cut short is unreachable; only invalid JSON is malformed", async () => {
