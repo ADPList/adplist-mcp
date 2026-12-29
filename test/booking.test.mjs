@@ -368,6 +368,22 @@ for (const [failure, failed] of [
 	});
 }
 
+test("the choice error gives titles that differ only in whitespace the same title", async (t) => {
+	const titles = { short: "Career chat", long: " Career \t\n chat " };
+	const request = mockMeetings(t, [["short", "long"]], (id) =>
+		Response.json({ session: { title: titles[id], duration: 30 } }),
+	);
+	// Equal titles and durations are what the booking widget treats as indistinguishable.
+	await assert.rejects(book("2023-11-14T22:13:20.000Z"), {
+		name: "SessionChoiceRequiredError",
+		options: [
+			{ session_type_id: "short", title: "Career chat", duration_minutes: 30 },
+			{ session_type_id: "long", title: "Career chat", duration_minutes: 30 },
+		],
+	});
+	assert.equal(postsOf(request).length, 0);
+});
+
 test("book_session accepts an optional session_type_id", () => {
 	const tool = indexSource.slice(indexSource.indexOf('"book_session"'));
 	assert.match(tool, /session_type_id: z\s*\.string\(\)\s*\.trim\(\)\s*\.min\(1\)\s*\.optional\(\)/);

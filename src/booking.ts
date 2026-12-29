@@ -246,8 +246,10 @@ async function describeSessionType(
 		});
 		if (!response.ok) return option;
 		const { session } = (await response.json()) as SessionDetailsResponse;
-		if (typeof session?.title === "string" && session.title.trim()) {
-			option.title = session.title.trim();
+		if (typeof session?.title === "string") {
+			// HTML collapses whitespace, so titles must compare as they are displayed.
+			const title = session.title.replace(/\s+/g, " ").trim();
+			if (title) option.title = title;
 		}
 		if (typeof session?.duration === "number" && session.duration > 0) {
 			option.duration_minutes = session.duration;
