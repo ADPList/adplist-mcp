@@ -8,9 +8,29 @@ jobs:
     steps:
       - checkout
       - run: node --version
-      - run: npm ci
-      - run: npm run type-check
-      - run: npm test
+      # Exact key only, no fallback: a restored tree is used as is, without npm ci.
+      # Change the Node version in the key when the image changes.
+      - restore_cache:
+          keys:
+            - &modules-key node-modules-v1-node22.18-{{ arch }}-{{ checksum "package.json" }}-{{ checksum "package-lock.json" }}
+      - run:
+          name: Install dependencies (skipped on cache hit)
+          command: '[ -d node_modules ] || npm ci'
+      - save_cache:
+          key: *modules-key
+          paths:
+            - node_modules
+      # Same job, so there is no second container to start. Either failure fails the step.
+      - run:
+          name: Type check and tests
+          command: |
+            npm run type-check > /tmp/type-check.log 2>&1 &
+            type_check=$!
+            status=0
+            npm test || status=$?
+            wait "$type_check" || status=$?
+            cat /tmp/type-check.log
+            exit "$status"
 
 workflows:
   test:
