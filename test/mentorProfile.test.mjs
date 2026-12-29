@@ -7,6 +7,7 @@ import {
 	buildMentorReviewsUrl,
 	buildMentorStatisticsUrl,
 	getMentorProfile,
+	mentorSlugFromInput,
 } from "../src/mentorProfile.ts";
 
 const indexSource = readFileSync(new URL("../src/index.ts", import.meta.url), "utf8");
@@ -15,8 +16,7 @@ test("registers get_mentor_profile as a read-only tool with deep-dive guidance (
 	assert.match(indexSource, /registerTool\(\s*"get_mentor_profile"/);
 	assert.match(indexSource, /full public ADPList profile by slug/);
 	// search_mentors points the host at the deep-dive flow
-	assert.match(indexSource, /deep-diving the top 2-3 candidates with get_mentor_profile/);
-	assert.match(indexSource, /do not just restate the cards/);
+	assert.match(indexSource, /safe to fetch for several candidates at once/);
 });
 
 test("URL builders target the public api.adplist.org endpoints", () => {
@@ -24,11 +24,11 @@ test("URL builders target the public api.adplist.org endpoints", () => {
 		buildMentorProfileUrl("https://auth.example", "felix lee"),
 		"https://auth.example/users/profile/mentor/felix%20lee",
 	);
-	const stats = new URL(buildMentorStatisticsUrl("https://auth.example", "u1"));
+	const stats = new URL(buildMentorStatisticsUrl("https://auth.example", { userId: "u1" }));
 	assert.equal(stats.pathname, "/users/statistics");
 	assert.equal(stats.searchParams.get("userId"), "u1");
 	assert.equal(stats.searchParams.get("type"), "mentor");
-	const reviews = new URL(buildMentorReviewsUrl("https://auth.example", "u1"));
+	const reviews = new URL(buildMentorReviewsUrl("https://auth.example", { userId: "u1" }));
 	assert.equal(reviews.pathname, "/users/review");
 	assert.equal(reviews.searchParams.get("target"), "for");
 	assert.equal(reviews.searchParams.get("limit"), "5");
@@ -161,6 +161,15 @@ test("getMentorProfile still returns the profile when stats and reviews fail", a
 	} finally {
 		globalThis.fetch = originalFetch;
 	}
+});
+
+test("get_mentor_profile accepts a pasted profile URL as well as a slug (ADPLIST-3805)", () => {
+	assert.equal(mentorSlugFromInput("felix-lee"), "felix-lee");
+	assert.equal(mentorSlugFromInput("https://adplist.org/mentors/regina-rahayu"), "regina-rahayu");
+	assert.equal(mentorSlugFromInput("adplist.org/mentors/regina-rahayu?utm=x#top "), "regina-rahayu");
+	assert.equal(mentorSlugFromInput("https://www.adplist.org/mentors/regina%20rahayu/"), "regina rahayu");
+	assert.equal(mentorSlugFromInput("https://adplist.org/mentors/bad%E0%A4%A"), "bad%E0%A4%A");
+	assert.match(indexSource, /full adplist\.org\/mentors\/\.\.\. profile URL/);
 });
 
 test("getMentorProfile reports a clear error for unknown slugs", async () => {

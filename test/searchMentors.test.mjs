@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 import {
 	buildSearchMentorsUrl,
+	employerCandidate,
 	mapSearchMentorsResponse,
 	normalizeMaxResults,
 	searchMentors,
@@ -13,21 +14,21 @@ const indexSource = readFileSync(new URL("../src/index.ts", import.meta.url), "u
 
 test("M2 registers the search_mentors MCP tool", () => {
 	assert.match(indexSource, /registerTool\(\s*"search_mentors"/);
-	assert.match(indexSource, /existing Explore personalization ranker/);
+	assert.match(indexSource, /Explore personalization ranker/);
 	assert.match(indexSource, /min\(3\)/);
 	assert.match(indexSource, /max\(9\)/);
 });
 
-test("search_mentors instructs at most one search per user request (widget-stacking fix)", () => {
+test("search_mentors states one call is sufficient per request (widget-stacking fix)", () => {
 	// Loose patterns on purpose: pin the constraint, not the exact wording.
-	assert.match(indexSource, /at most\s+once\s+per user request/i);
-	assert.match(indexSource, /every call renders another.{0,20}card grid/i);
-	assert.match(indexSource, /do not run broad\/narrow\/fallback search variations/i);
+	// Stated as a property of the server rather than as an instruction to the model,
+	// so the description carries no model-behaviour directives (directory policy).
+	assert.match(indexSource, /one call is sufficient for a request/i);
 	assert.match(
 		indexSource,
-		/overfetches, reranks, retries over-strict discipline filters, and tops up sparse domain results/i,
+		/overfetches, reranks, relaxes over-strict discipline filters, and tops up sparse domain results/i,
 	);
-	assert.match(indexSource, /one full 9-card grid at once/i);
+	assert.match(indexSource, /up to nine ranked mentor cards/i);
 });
 
 test("search_mentors calls search-service Explore with compact filters", () => {
@@ -40,7 +41,7 @@ test("search_mentors calls search-service Explore with compact filters", () => {
 	assert.match(source, /languages/);
 });
 
-test("search_mentors expands weak taxonomy intents instead of forcing brittle discipline facets", () => {
+test("search_mentors drops weak taxonomy discipline facets and sends only the intent as q", () => {
 	const growthUrl = new URL(
 		buildUrl({
 			intent: "need a growth marketing mentor for activation and retention",
@@ -48,7 +49,10 @@ test("search_mentors expands weak taxonomy intents instead of forcing brittle di
 		}),
 	);
 	assert.equal(growthUrl.searchParams.has("disciplines"), false);
-	assert.match(growthUrl.searchParams.get("q"), /growth marketing acquisition/i);
+	assert.equal(
+		growthUrl.searchParams.get("q"),
+		"need a growth marketing mentor for activation and retention",
+	);
 
 	const broadGrowthUrl = new URL(
 		buildUrl({
@@ -57,7 +61,7 @@ test("search_mentors expands weak taxonomy intents instead of forcing brittle di
 		}),
 	);
 	assert.equal(broadGrowthUrl.searchParams.has("disciplines"), false);
-	assert.match(broadGrowthUrl.searchParams.get("q"), /growth marketing acquisition/i);
+	assert.equal(broadGrowthUrl.searchParams.get("q"), "US growth mentors");
 
 	const leadershipGrowthUrl = new URL(
 		buildUrl({
@@ -74,7 +78,10 @@ test("search_mentors expands weak taxonomy intents instead of forcing brittle di
 		}),
 	);
 	assert.equal(returnshipUrl.searchParams.has("disciplines"), false);
-	assert.match(returnshipUrl.searchParams.get("q"), /return to work/i);
+	assert.equal(
+		returnshipUrl.searchParams.get("q"),
+		"career coach for returnship after a career break",
+	);
 
 	const productUrl = new URL(
 		buildUrl({
@@ -440,7 +447,7 @@ test("search_mentors overfetches candidates when a domain-fit gate is active", (
 		}),
 	);
 	assert.equal(gtmUrl.searchParams.get("pageSize"), "72");
-	assert.match(gtmUrl.searchParams.get("q"), /product marketing launch strategy/i);
+	assert.equal(gtmUrl.searchParams.get("q"), "go-to-market mentor for a startup launch");
 
 	const productUrl = new URL(
 		buildUrl({
@@ -517,7 +524,7 @@ test("search_mentors validates taxonomy discipline values before search", async 
 	}
 });
 
-test("search_mentors preserves broad non-taxonomy discipline prompts as keyword expansion", () => {
+test("search_mentors drops broad non-taxonomy discipline facets without expanding q", () => {
 	const url = new URL(
 		buildUrl({
 			intent: "need a growth marketing mentor",
@@ -525,7 +532,7 @@ test("search_mentors preserves broad non-taxonomy discipline prompts as keyword 
 		}),
 	);
 	assert.equal(url.searchParams.has("disciplines"), false);
-	assert.match(url.searchParams.get("q"), /growth marketing acquisition/i);
+	assert.equal(url.searchParams.get("q"), "need a growth marketing mentor");
 });
 
 test("search_mentors dedupes and diversifies unknown discipline suggestions", async () => {
@@ -881,14 +888,7 @@ test("search_mentors keeps genuine growth-role mentors for specialist marketing 
 					expertise: ["marketplaces"],
 					disciplines: ["growth"],
 				},
-				{
-					name: "CRM Consultant",
-					slug: "crm-consultant",
-					title: "Microsoft Dynamics 365/CRM/Power Apps Consultant",
-					countryISO: "US",
-					expertise: ["no/low code", "engineering", "product"],
-					disciplines: ["growth"],
-				},
+				crmConsultant(),
 				{
 					name: "Product Designer",
 					slug: "product-designer",
@@ -1039,14 +1039,7 @@ test("search_mentors does not fill growth marketing results with weak broad-tag 
 test("search_mentors returns a full marketing grid even when Claude asks for fewer", () => {
 	const result = mapSearchMentorsResponse(
 		{
-			results: Array.from({ length: 9 }, (_, index) => ({
-				name: `Growth ${index}`,
-				slug: `growth-${index}`,
-				title: "Growth Marketing Lead",
-				countryISO: "US",
-				expertise: ["marketing"],
-				disciplines: ["growth marketing"],
-			})),
+			results: marketingGrid(),
 		},
 		{
 			intent: "US growth marketing mentors",
@@ -1060,14 +1053,7 @@ test("search_mentors returns a full marketing grid even when Claude asks for few
 test("search_mentors respects explicit smaller user counts for marketing searches", () => {
 	const result = mapSearchMentorsResponse(
 		{
-			results: Array.from({ length: 9 }, (_, index) => ({
-				name: `Growth ${index}`,
-				slug: `growth-${index}`,
-				title: "Growth Marketing Lead",
-				countryISO: "US",
-				expertise: ["marketing"],
-				disciplines: ["growth marketing"],
-			})),
+			results: marketingGrid(),
 		},
 		{
 			intent: "show me exactly 3 US growth marketing mentors",
@@ -1081,14 +1067,7 @@ test("search_mentors respects explicit smaller user counts for marketing searche
 test("search_mentors respects standalone exactly-N marketing caps", () => {
 	const result = mapSearchMentorsResponse(
 		{
-			results: Array.from({ length: 9 }, (_, index) => ({
-				name: `Growth ${index}`,
-				slug: `growth-${index}`,
-				title: "Growth Marketing Lead",
-				countryISO: "US",
-				expertise: ["marketing"],
-				disciplines: ["growth marketing"],
-			})),
+			results: marketingGrid(),
 		},
 		{
 			intent: "I want exactly 3",
@@ -1102,14 +1081,7 @@ test("search_mentors respects standalone exactly-N marketing caps", () => {
 test("search_mentors does not treat top-N ranking language as a hard marketing cap", () => {
 	const result = mapSearchMentorsResponse(
 		{
-			results: Array.from({ length: 9 }, (_, index) => ({
-				name: `Growth ${index}`,
-				slug: `growth-${index}`,
-				title: "Growth Marketing Lead",
-				countryISO: "US",
-				expertise: ["marketing"],
-				disciplines: ["growth marketing"],
-			})),
+			results: marketingGrid(),
 		},
 		{
 			intent: "top 3 US growth marketing mentors",
@@ -1123,14 +1095,7 @@ test("search_mentors does not treat top-N ranking language as a hard marketing c
 test("search_mentors keeps full marketing grids when top-N intent includes cap-like wording", () => {
 	const result = mapSearchMentorsResponse(
 		{
-			results: Array.from({ length: 9 }, (_, index) => ({
-				name: `Growth ${index}`,
-				slug: `growth-${index}`,
-				title: "Growth Marketing Lead",
-				countryISO: "US",
-				expertise: ["marketing"],
-				disciplines: ["growth marketing"],
-			})),
+			results: marketingGrid(),
 		},
 		{
 			intent: "Find the top 3 US growth marketing mentors and only return 3 candidates",
@@ -1260,7 +1225,8 @@ test("search_mentors does not use growth top-up for non-growth marketing special
 			},
 		);
 
-		assert.equal(calls.length, 2);
+		// bare-name probe ("US SEO"), constrained search, relaxed retry
+		assert.equal(calls.length, 3);
 		assert.doesNotMatch(
 			new URL(calls.at(-1)).searchParams.get("q") ?? "",
 			/^growth marketing acquisition/,
@@ -1345,14 +1311,7 @@ test("search_mentors gates broader growth retries with marketing fit", () => {
 	const result = mapSearchMentorsResponse(
 		{
 			results: [
-				{
-					name: "CRM Consultant",
-					slug: "crm-consultant",
-					title: "Microsoft Dynamics 365/CRM/Power Apps Consultant",
-					countryISO: "US",
-					expertise: ["no/low code", "engineering", "product"],
-					disciplines: ["growth"],
-				},
+				crmConsultant(),
 				{
 					name: "Product Designer",
 					slug: "product-designer",
@@ -1403,14 +1362,7 @@ test("search_mentors keeps marketing-adjacent consultants while filtering CRM co
 	const result = mapSearchMentorsResponse(
 		{
 			results: [
-				{
-					name: "CRM Consultant",
-					slug: "crm-consultant",
-					title: "Microsoft Dynamics 365/CRM/Power Apps Consultant",
-					countryISO: "US",
-					expertise: ["no/low code", "engineering", "product"],
-					disciplines: ["growth"],
-				},
+				crmConsultant(),
 				{
 					name: "Digital Consultant",
 					slug: "digital-consultant",
@@ -1571,83 +1523,87 @@ test("search_mentors does not retry when the constrained search has mentors", as
 });
 
 test("search_mentors resolves a literal mentor name through the profile endpoint before Explore", async () => {
-	const originalFetch = globalThis.fetch;
-	const calls = [];
-	globalThis.fetch = async (url) => {
-		calls.push(String(url));
-		if (String(url).includes("/users/profile/mentor/brennan-collins")) {
-			return jsonResponse(BRENNAN_PROFILE_RESPONSE);
-		}
-		return jsonResponse({ results: [{ name: "Wrong Mentor", slug: "wrong-mentor" }] });
-	};
+	const { result, calls } = await searchBrennanCollins(
+		BRENNAN_PROFILE_RESPONSE,
+		{ results: [{ name: "Wrong Mentor", slug: "wrong-mentor" }] },
+		{ intent: "Find Brennan Collins mentor" },
+	);
 
-	try {
-		const result = await searchMentors(
-			{
-				SEARCH_SERVICE_URL: "https://search.example",
-				AUTH_SERVICE_URL: "https://auth.example",
-			},
-			undefined,
-			{ intent: "Find Brennan Collins mentor" },
-		);
-
-		assert.equal(calls.length, 1);
-		assert.equal(calls[0], "https://auth.example/users/profile/mentor/brennan-collins");
-		assert.equal(result.indexUsed, "profile_lookup");
-		assert.equal(result.mentors[0].slug, "brennan-collins");
-		assert.equal(result.mentors[0].name, "Brennan Collins");
-		assert.equal(result.mentors[0].title, "Chief Product Officer");
-		assert.equal(result.mentors[0].sessions_count, null);
-		assert.equal(result.mentors[0].next_7_day_slots_count, null);
-		assert.equal(result.mentors[0].country_iso, "US");
-		assert.equal(result.mentors[0].why_match, "Exact ADPList mentor profile name match.");
-	} finally {
-		globalThis.fetch = originalFetch;
-	}
+	assert.equal(calls.length, 1);
+	assert.equal(calls[0], "https://auth.example/users/profile/mentor/brennan-collins");
+	assert.equal(result.indexUsed, "profile_lookup");
+	assert.equal(result.mentors[0].slug, "brennan-collins");
+	assert.equal(result.mentors[0].name, "Brennan Collins");
+	assert.equal(result.mentors[0].title, "Chief Product Officer");
+	assert.equal(result.mentors[0].sessions_count, null);
+	assert.equal(result.mentors[0].next_7_day_slots_count, null);
+	assert.equal(result.mentors[0].country_iso, "US");
+	assert.equal(result.mentors[0].why_match, "Exact ADPList mentor profile name match.");
 });
 
 test("search_mentors uses only the current request for literal name lookup", async () => {
-	const originalFetch = globalThis.fetch;
-	const calls = [];
-	globalThis.fetch = async (url) => {
-		calls.push(String(url));
-		if (String(url).includes("/users/profile/mentor/brennan-collins")) {
-			return jsonResponse(BRENNAN_PROFILE_RESPONSE);
-		}
-		return jsonResponse({ results: [] });
-	};
+	const { result, calls } = await searchBrennanCollins(
+		BRENNAN_PROFILE_RESPONSE,
+		{ results: [] },
+		{
+			intent: "Stored ADPList career context: Role: Founder. Based in United States\nCurrent request: Brennan Collins",
+		},
+	);
 
-	try {
-		const result = await searchMentors(
-			{
-				SEARCH_SERVICE_URL: "https://search.example",
-				AUTH_SERVICE_URL: "https://auth.example",
-			},
-			undefined,
-			{
-				intent: "Stored ADPList career context: Role: Founder. Based in United States\nCurrent request: Brennan Collins",
-			},
-		);
-
-		assert.equal(calls.length, 1);
-		assert.equal(calls[0], "https://auth.example/users/profile/mentor/brennan-collins");
-		assert.equal(result.mentors[0].slug, "brennan-collins");
-	} finally {
-		globalThis.fetch = originalFetch;
-	}
+	assert.equal(calls.length, 1);
+	assert.equal(calls[0], "https://auth.example/users/profile/mentor/brennan-collins");
+	assert.equal(result.mentors[0].slug, "brennan-collins");
 });
 
 test("search_mentors falls back to Explore when a literal profile candidate does not match", async () => {
+	const { result, calls } = await searchBrennanCollins(
+		{ data: { fullName: "Brenna Collins" } },
+		{
+			results: [{ name: "Explore Brennan", slug: "explore-brennan" }],
+			queryID: "explore-query",
+			indexUsed: "explore",
+		},
+		{ intent: "Brennan Collins" },
+	);
+
+	assert.equal(calls.length, 3);
+	assert.equal(calls[0], "https://auth.example/users/profile/mentor/brennan-collins");
+	assert.equal(new URL(calls[1]).searchParams.get("q"), "Brennan Collins");
+	assert.equal(new URL(calls[2]).pathname, "/search");
+	assert.equal(result.mentors[0].slug, "explore-brennan");
+	assert.equal(result.queryID, "explore-query");
+});
+
+test("search_mentors falls back to Explore when literal profile filters do not match", async () => {
+	const { result, calls } = await searchBrennanCollins(
+		BRENNAN_PROFILE_RESPONSE,
+		{
+			results: [{ name: "Filtered Explore", slug: "filtered-explore", countryISO: "CA" }],
+			queryID: "filtered-query",
+			indexUsed: "explore",
+		},
+		{ intent: "Brennan Collins", filters: { country: "CA" } },
+	);
+
+	assert.equal(calls.length, 3);
+	assert.equal(result.mentors[0].slug, "filtered-explore");
+	assert.equal(result.queryID, "filtered-query");
+});
+
+test("search_mentors finds a mentor by name through Explore when the slug guess misses (ADPLIST-3805)", async () => {
 	const originalFetch = globalThis.fetch;
 	const calls = [];
 	globalThis.fetch = async (url) => {
 		calls.push(String(url));
-		if (String(url).includes("/users/profile/mentor/brennan-collins")) {
-			return jsonResponse({ data: { fullName: "Brenna Collins" } });
+		if (String(url).includes("/users/profile/mentor/")) {
+			return jsonResponse({ message: "Not found" }, 404);
 		}
+		if (String(url).includes("/users/profile/me")) return jsonResponse(PROFILE_ME_RESPONSE);
 		return jsonResponse({
-			results: [{ name: "Explore Brennan", slug: "explore-brennan" }],
-			queryID: "explore-query",
+			results: [
+				{ name: "Regina Riasantika Rahayu", slug: "regina-rahayu", title: "CX", countryISO: "ID" },
+			],
+			queryID: "name-query",
 			indexUsed: "explore",
 		});
 	};
@@ -1657,32 +1613,39 @@ test("search_mentors falls back to Explore when a literal profile candidate does
 			{
 				SEARCH_SERVICE_URL: "https://search.example",
 				AUTH_SERVICE_URL: "https://auth.example",
+				PROFILE_DB: EMPTY_PROFILE_DB,
 			},
-			undefined,
-			{ intent: "Brennan Collins" },
+			AUTHED_PROPS,
+			{ intent: "Regina Ria Santika" },
 		);
 
-		assert.equal(calls.length, 2);
-		assert.equal(calls[0], "https://auth.example/users/profile/mentor/brennan-collins");
-		assert.equal(new URL(calls[1]).pathname, "/search");
-		assert.equal(result.mentors[0].slug, "explore-brennan");
-		assert.equal(result.queryID, "explore-query");
+		const searchCalls = calls.filter((c) => c.includes("/search?"));
+		assert.equal(searchCalls.length, 1, "one bare-name search, no profile-enriched retry");
+		const q = new URL(searchCalls[0]).searchParams.get("q");
+		assert.equal(q, "Regina Ria Santika", "the name reaches the search service as typed");
+		assert.doesNotMatch(q, /Stored ADPList career context/);
+		assert.equal(result.mentors.length, 1);
+		assert.equal(result.mentors[0].slug, "regina-rahayu");
+		assert.equal(result.mentors[0].why_match, 'Name matches "Regina Ria Santika".');
+		assert.equal(result.queryID, "name-query");
 	} finally {
 		globalThis.fetch = originalFetch;
 	}
 });
 
-test("search_mentors falls back to Explore when literal profile filters do not match", async () => {
+test("search_mentors keeps only name hits that contain every requested word", async () => {
 	const originalFetch = globalThis.fetch;
-	const calls = [];
 	globalThis.fetch = async (url) => {
-		calls.push(String(url));
-		if (String(url).includes("/users/profile/mentor/brennan-collins")) {
-			return jsonResponse(BRENNAN_PROFILE_RESPONSE);
+		if (String(url).includes("/users/profile/mentor/")) {
+			return jsonResponse({ message: "Not found" }, 404);
 		}
 		return jsonResponse({
-			results: [{ name: "Filtered Explore", slug: "filtered-explore", countryISO: "CA" }],
-			queryID: "filtered-query",
+			results: [
+				{ name: "Priyal Jain", slug: "priyal-jain" },
+				{ name: "Priya Verma", slug: "priya-verma-5wq9" },
+				{ name: "Priya Verma", slug: "priya-verma" },
+				{ name: "Supriya Vermani", slug: "supriya-vermani" },
+			],
 			indexUsed: "explore",
 		});
 	};
@@ -1691,26 +1654,222 @@ test("search_mentors falls back to Explore when literal profile filters do not m
 		const result = await searchMentors(
 			{ SEARCH_SERVICE_URL: "https://search.example", AUTH_SERVICE_URL: "https://auth.example" },
 			undefined,
-			{ intent: "Brennan Collins", filters: { country: "CA" } },
+			{ intent: "Priya Verma" },
 		);
-
-		assert.equal(calls.length, 2);
-		assert.equal(result.mentors[0].slug, "filtered-explore");
-		assert.equal(result.queryID, "filtered-query");
+		assert.deepEqual(
+			result.mentors.map((m) => m.slug),
+			["priya-verma-5wq9", "priya-verma"],
+		);
 	} finally {
 		globalThis.fetch = originalFetch;
 	}
 });
 
-function jsonResponse(body) {
+test("search_mentors name match requires token starts, not substrings", async () => {
+	const originalFetch = globalThis.fetch;
+	const calls = [];
+	globalThis.fetch = async (url) => {
+		calls.push(String(url));
+		if (String(url).includes("/users/profile/mentor/")) {
+			return jsonResponse({ message: "Not found" }, 404);
+		}
+		return jsonResponse({
+			results: [{ name: "Joanne Leeman", slug: "joanne-leeman" }],
+			indexUsed: "explore",
+		});
+	};
+
+	try {
+		const result = await searchMentors(
+			{ SEARCH_SERVICE_URL: "https://search.example", AUTH_SERVICE_URL: "https://auth.example" },
+			undefined,
+			{ intent: "Ann Lee" },
+		);
+		assert.equal(calls.filter((c) => c.includes("/search?")).length, 2, "fell through to intent path");
+		assert.notEqual(result.mentors[0]?.why_match, 'Name matches "Ann Lee".');
+	} finally {
+		globalThis.fetch = originalFetch;
+	}
+});
+
+test("search_mentors falls through to the intent path when no Explore hit carries the name", async () => {
+	const originalFetch = globalThis.fetch;
+	const calls = [];
+	globalThis.fetch = async (url) => {
+		calls.push(String(url));
+		if (String(url).includes("/users/profile/mentor/")) {
+			return jsonResponse({ message: "Not found" }, 404);
+		}
+		if (String(url).includes("/users/profile/me")) return jsonResponse(PROFILE_ME_RESPONSE);
+		return jsonResponse({
+			results: [
+				{ name: "Ezzeddine Jradi", slug: "ezzeddine-jradi" },
+				{ name: "Louise Honore", slug: "louise-honore" },
+			],
+			indexUsed: "explore",
+		});
+	};
+
+	try {
+		const result = await searchMentors(
+			{
+				SEARCH_SERVICE_URL: "https://search.example",
+				AUTH_SERVICE_URL: "https://auth.example",
+				PROFILE_DB: EMPTY_PROFILE_DB,
+			},
+			AUTHED_PROPS,
+			{ intent: "Portfolio Review" },
+		);
+
+		const queries = calls
+			.filter((c) => c.includes("/search?"))
+			.map((c) => new URL(c).searchParams.get("q"));
+		assert.equal(queries[0], "Portfolio Review");
+		assert.match(queries[1], /^Portfolio Review/);
+		assert.doesNotMatch(queries[1], /Stored ADPList career context/);
+		assert.equal(result.mentors.length, 2);
+		assert.notEqual(result.mentors[0].why_match, 'Name matches "Portfolio Review".');
+	} finally {
+		globalThis.fetch = originalFetch;
+	}
+});
+
+test("search_mentors finds a mentor typed in lowercase", async () => {
+	const originalFetch = globalThis.fetch;
+	globalThis.fetch = async (url) => {
+		if (String(url).includes("/users/profile/mentor/")) {
+			return jsonResponse({ message: "Not found" }, 404);
+		}
+		if (String(url).includes("/users/profile/me")) return jsonResponse(PROFILE_ME_RESPONSE);
+		return jsonResponse({
+			results: [{ name: "Regina Riasantika Rahayu", slug: "regina-rahayu" }],
+			indexUsed: "explore",
+		});
+	};
+
+	try {
+		const result = await searchMentors(
+			{
+				SEARCH_SERVICE_URL: "https://search.example",
+				AUTH_SERVICE_URL: "https://auth.example",
+				PROFILE_DB: EMPTY_PROFILE_DB,
+			},
+			AUTHED_PROPS,
+			{ intent: "regina ria santika" },
+		);
+		assert.equal(result.mentors.length, 1);
+		assert.equal(result.mentors[0].slug, "regina-rahayu");
+		assert.equal(result.mentors[0].why_match, 'Name matches "regina ria santika".');
+	} finally {
+		globalThis.fetch = originalFetch;
+	}
+});
+
+test("search_mentors extracts a name the model wrapped in a sentence (ADPLIST-3805)", async () => {
+	const originalFetch = globalThis.fetch;
+	const calls = [];
+	globalThis.fetch = async (url) => {
+		calls.push(String(url));
+		if (String(url).includes("/users/profile/mentor/")) {
+			return jsonResponse({ message: "Not found" }, 404);
+		}
+		if (String(url).includes("/users/profile/me")) return jsonResponse(PROFILE_ME_RESPONSE);
+		return jsonResponse({
+			results: [{ name: "Charlie Lowe", slug: "charlie-lowe-mr1vua47" }],
+			indexUsed: "explore",
+		});
+	};
+
+	try {
+		for (const [intent, expectedName] of [
+			["Looking for a specific mentor named Charlie Lowe on ADPList", "Charlie Lowe"],
+			["Is Charlie Lowe available for a session?", "Charlie Lowe"],
+			["My colleague told me to talk to Charlie Lowe.", "Charlie Lowe"],
+			["Charlie Lowe is the mentor I want", "Charlie Lowe"],
+			["Charlie Lowe (Google) please", "Charlie Lowe"],
+			["Charlie Lowe - Google", "Charlie Lowe"],
+			["Show me Charlie Lowe's profile", "Charlie Lowe"],
+		]) {
+			calls.length = 0;
+			const result = await searchMentors(
+				{
+					SEARCH_SERVICE_URL: "https://search.example",
+					AUTH_SERVICE_URL: "https://auth.example",
+					PROFILE_DB: EMPTY_PROFILE_DB,
+				},
+				AUTHED_PROPS,
+				{ intent },
+			);
+			assert.ok(calls[0].endsWith("/users/profile/mentor/charlie-lowe"), intent);
+			const searchCalls = calls.filter((c) => c.includes("/search?"));
+			assert.equal(searchCalls.length, 1, intent);
+			assert.equal(new URL(searchCalls[0]).searchParams.get("q"), expectedName, intent);
+			assert.equal(result.mentors[0].slug, "charlie-lowe-mr1vua47", intent);
+			assert.equal(result.mentors[0].why_match, `Name matches "${expectedName}".`, intent);
+		}
+	} finally {
+		globalThis.fetch = originalFetch;
+	}
+});
+
+test("search_mentors does not mistake capitalised career intents for names", async () => {
+	const originalFetch = globalThis.fetch;
+	const calls = [];
+	globalThis.fetch = async (url) => {
+		calls.push(String(url));
+		return jsonResponse({ results: [], indexUsed: "explore" });
+	};
+
+	try {
+		for (const intent of [
+			"Senior product manager at a fintech startup transitioning into UX research, wants help running discovery interviews",
+			"Product Designer at Meta moving into Design Systems work",
+			"I need guidance in Data Science for healthcare",
+		]) {
+			calls.length = 0;
+			await searchMentors(
+				{ SEARCH_SERVICE_URL: "https://search.example", AUTH_SERVICE_URL: "https://auth.example" },
+				undefined,
+				{ intent },
+			);
+			assert.equal(calls.filter((c) => c.includes("/users/profile/mentor/")).length, 0, intent);
+		}
+	} finally {
+		globalThis.fetch = originalFetch;
+	}
+});
+
+function jsonResponse(body, status = 200) {
 	return new Response(JSON.stringify(body), {
-		status: 200,
+		status,
 		headers: { "content-type": "application/json" },
 	});
 }
 
 function buildUrl(input) {
 	return buildSearchMentorsUrl("https://search.example", input);
+}
+
+function marketingGrid() {
+	return Array.from({ length: 9 }, (_, index) => ({
+		name: `Growth ${index}`,
+		slug: `growth-${index}`,
+		title: "Growth Marketing Lead",
+		countryISO: "US",
+		expertise: ["marketing"],
+		disciplines: ["growth marketing"],
+	}));
+}
+
+function crmConsultant() {
+	return {
+		name: "CRM Consultant",
+		slug: "crm-consultant",
+		title: "Microsoft Dynamics 365/CRM/Power Apps Consultant",
+		countryISO: "US",
+		expertise: ["no/low code", "engineering", "product"],
+		disciplines: ["growth"],
+	};
 }
 
 const AUTHED_PROPS = {
@@ -1735,6 +1894,28 @@ const BRENNAN_PROFILE_RESPONSE = {
 	},
 };
 
+async function searchBrennanCollins(profileBody, exploreBody, input) {
+	const originalFetch = globalThis.fetch;
+	const calls = [];
+	globalThis.fetch = async (url) => {
+		calls.push(String(url));
+		return jsonResponse(
+			String(url).includes("/users/profile/mentor/brennan-collins") ? profileBody : exploreBody,
+		);
+	};
+
+	try {
+		const result = await searchMentors(
+			{ SEARCH_SERVICE_URL: "https://search.example", AUTH_SERVICE_URL: "https://auth.example" },
+			undefined,
+			input,
+		);
+		return { result, calls };
+	} finally {
+		globalThis.fetch = originalFetch;
+	}
+}
+
 const PROFILE_ME_RESPONSE = {
 	data: {
 		profile: { title: "Senior Product Manager", organization: "Finch Fintech" },
@@ -1752,71 +1933,44 @@ const EMPTY_PROFILE_DB = {
 	prepare: () => ({ bind: () => ({ first: async () => null }) }),
 };
 
-test("search_mentors merges the user's own ADPList profile into the search query", async () => {
-	const originalFetch = globalThis.fetch;
-	const calls = [];
-	globalThis.fetch = async (url, init) => {
-		calls.push({ url: String(url), init });
-		if (String(url).includes("/users/profile/me")) return jsonResponse(PROFILE_ME_RESPONSE);
-		return jsonResponse({ results: [], queryID: "q", indexUsed: "explore" });
+// PROFILE_DB stub: user has stored D1 context.
+const STORED_PROFILE_DB = {
+	prepare: () => ({
+		bind: () => ({
+			first: async () => ({
+				profile_json: JSON.stringify({
+					career_stage: "Senior PM",
+					current_focus: "moving into UX research",
+				}),
+				updated_at: 1,
+			}),
+		}),
+	}),
+};
+
+function intentMentor(slug) {
+	return {
+		name: slug,
+		slug,
+		title: "UX Research Lead",
+		employer: "Acme",
+		expertise: ["user research", "discovery interviews"],
+		total_sessions: 10,
+		next_7_day_slots_count: 1,
 	};
+}
 
-	try {
-		await searchMentors(
-			{
-				SEARCH_SERVICE_URL: "https://search.example",
-				AUTH_SERVICE_URL: "https://auth.example",
-				PROFILE_DB: EMPTY_PROFILE_DB,
-			},
-			AUTHED_PROPS,
-			{ intent: "help running first discovery interviews" },
-		);
-
-		const profileCall = calls.find((c) => c.url.includes("/users/profile/me"));
-		assert.ok(profileCall, "expected a /users/profile/me fetch");
-		assert.equal(profileCall.init.headers.Authorization, "Bearer cognito-token");
-
-		const searchCall = calls.find((c) => c.url.includes("/search?"));
-		const searchCalls = calls.filter((c) => c.url.includes("/search?"));
-		assert.equal(searchCalls.length, 2);
-		const q = new URL(searchCall.url).searchParams.get("q");
-		assert.match(q, /Senior Product Manager at Finch Fintech/);
-		assert.match(q, /product management/);
-		assert.match(q, /transition into UX research/);
-		assert.match(q, /Current request: help running first discovery interviews/);
-	} finally {
-		globalThis.fetch = originalFetch;
-	}
-});
-
-test("search_mentors retries the bare intent when profile enrichment returns no mentors", async () => {
+async function searchQueriesWithStoredProfile(intent, resultsByQ, toMentor = intentMentor) {
 	const originalFetch = globalThis.fetch;
-	const searchCalls = [];
+	const queries = [];
 	globalThis.fetch = async (url) => {
 		const href = String(url);
 		if (href.includes("/users/profile/me")) return jsonResponse(PROFILE_ME_RESPONSE);
-
-		searchCalls.push(href);
+		if (!href.includes("/search?")) return jsonResponse({ message: "Not found" }, 404);
 		const q = new URL(href).searchParams.get("q");
-		if (q.includes("Current request:")) {
-			return jsonResponse({ results: [], queryID: "profile-query", indexUsed: "explore" });
-		}
-		return jsonResponse({
-			results: [
-				{
-					name: "Growth Mentor",
-					slug: "growth-mentor",
-					title: "Head of Growth Marketing",
-					employer: "Acme",
-					countryISO: "US",
-					expertise: ["marketing"],
-					total_sessions: 22,
-					next_7_day_slots_count: 1,
-				},
-			],
-			queryID: "bare-query",
-			indexUsed: "explore",
-		});
+		queries.push(q);
+		const results = (resultsByQ[q] ?? []).map(toMentor);
+		return jsonResponse({ results, queryID: "q", indexUsed: "explore" });
 	};
 
 	try {
@@ -1824,34 +1978,67 @@ test("search_mentors retries the bare intent when profile enrichment returns no 
 			{
 				SEARCH_SERVICE_URL: "https://search.example",
 				AUTH_SERVICE_URL: "https://auth.example",
-				PROFILE_DB: EMPTY_PROFILE_DB,
+				PROFILE_DB: STORED_PROFILE_DB,
 			},
 			AUTHED_PROPS,
-			{
-				intent: "US growth marketing mentor for retention and lifecycle",
-				filters: { country: "US", max_results: 6 },
-			},
+			{ intent, filters: { max_results: 3 } },
 		);
-
-		assert.equal(searchCalls.length, 3);
-		assert.match(new URL(searchCalls[0]).searchParams.get("q"), /Current request:/);
-		const bareQuery = new URL(searchCalls[1]).searchParams.get("q");
-		assert.match(bareQuery, /^US growth marketing mentor for retention and lifecycle/);
-		assert.doesNotMatch(bareQuery, /Current request:/);
-		assert.match(
-			new URL(searchCalls[2]).searchParams.get("q"),
-			/^growth marketing acquisition/,
-		);
-		assert.equal(result.mentors.length, 1);
-		assert.equal(result.mentors[0].slug, "growth-mentor");
-		assert.equal(result.queryID, "bare-query");
-		assert.deepEqual(result.relaxed_filters, ["profile_context", "query"]);
+		return { queries, slugs: result.mentors.map((mentor) => mentor.slug) };
 	} finally {
 		globalThis.fetch = originalFetch;
 	}
+}
+
+function growthMarketer(slug) {
+	return { ...intentMentor(slug), title: "Growth Marketing Lead", expertise: ["growth marketing", "retention"] };
+}
+
+const MARKETING_TOP_UP_Q =
+	"growth marketing acquisition retention lifecycle product marketing go-to-market demand generation";
+
+test("search_mentors sends only the intent as q when the user has a stored profile (ADPLIST-4623)", async () => {
+	const { queries, slugs } = await searchQueriesWithStoredProfile("help running first discovery interviews", {
+		"help running first discovery interviews": ["intent-c", "intent-a", "intent-b"],
+	});
+	assert.deepEqual(queries, ["help running first discovery interviews"]);
+	assert.deepEqual(slugs, ["intent-c", "intent-a", "intent-b"]);
 });
 
-test("search_mentors clamps profile-enriched queries below Algolia's byte limit", async () => {
+test("search_mentors sends a short taxonomy intent as q without expansions (ADPLIST-4623)", async () => {
+	const first = ["m-i", "m-c", "m-a", "m-h", "m-b", "m-g", "m-d", "m-f", "m-e"];
+	const { queries, slugs } = await searchQueriesWithStoredProfile(
+		"growth marketing",
+		{ "growth marketing": first },
+		growthMarketer,
+	);
+	assert.deepEqual(queries, ["growth marketing"]);
+	assert.deepEqual(slugs, first);
+});
+
+test("search_mentors tops up a sparse intent result with the bare canonical q (ADPLIST-4623)", async () => {
+	const { queries, slugs } = await searchQueriesWithStoredProfile(
+		"growth marketing",
+		{
+			"growth marketing": ["m-c", "m-a", "m-b"],
+			[MARKETING_TOP_UP_Q]: ["m-a", "t-c", "t-a", "t-b", "t-d", "t-e"],
+		},
+		growthMarketer,
+	);
+	assert.deepEqual(queries, ["growth marketing", MARKETING_TOP_UP_Q]);
+	assert.deepEqual(slugs, ["m-c", "m-a", "m-b", "t-c", "t-a", "t-b"]);
+});
+
+test("search_mentors goes from an empty intent result straight to the top-up (ADPLIST-4623)", async () => {
+	const { queries, slugs } = await searchQueriesWithStoredProfile(
+		"growth marketing",
+		{ [MARKETING_TOP_UP_Q]: ["t-c", "t-a", "t-b"] },
+		growthMarketer,
+	);
+	assert.deepEqual(queries, ["growth marketing", MARKETING_TOP_UP_Q]);
+	assert.deepEqual(slugs, ["t-c", "t-a", "t-b"]);
+});
+
+test("search_mentors clamps long intents below Algolia's byte limit", async () => {
 	const originalFetch = globalThis.fetch;
 	const searchCalls = [];
 	globalThis.fetch = async (url) => {
@@ -1865,7 +2052,7 @@ test("search_mentors clamps profile-enriched queries below Algolia's byte limit"
 			{
 				SEARCH_SERVICE_URL: "https://search.example",
 				AUTH_SERVICE_URL: "https://auth.example",
-				PROFILE_DB: EMPTY_PROFILE_DB,
+				PROFILE_DB: STORED_PROFILE_DB,
 			},
 			AUTHED_PROPS,
 			{
@@ -1874,74 +2061,13 @@ test("search_mentors clamps profile-enriched queries below Algolia's byte limit"
 			},
 		);
 
-		const q = new URL(searchCalls[0]).searchParams.get("q");
+		// "experience at top tech companies" also trips the employer detector,
+		// which costs one bare search that matches nobody; assert on the intent call.
+		const q = searchCalls
+			.map((url) => new URL(url).searchParams.get("q"))
+			.find((value) => value.startsWith("product designer based in san francisco"));
 		assert.ok(Buffer.byteLength(q, "utf8") <= 500);
-		assert.match(q, /Stored ADPList career context:/);
-		assert.match(q, /Current request:/);
-	} finally {
-		globalThis.fetch = originalFetch;
-	}
-});
-
-test("search_mentors fails open to the bare intent when the profile fetch errors", async () => {
-	const originalFetch = globalThis.fetch;
-	const searchCalls = [];
-	globalThis.fetch = async (url) => {
-		if (String(url).includes("/users/profile/me")) {
-			return new Response("upstream broke", { status: 500 });
-		}
-		searchCalls.push(String(url));
-		return jsonResponse({ results: [], queryID: "q", indexUsed: "explore" });
-	};
-
-	try {
-		await searchMentors(
-			{
-				SEARCH_SERVICE_URL: "https://search.example",
-				AUTH_SERVICE_URL: "https://auth.example",
-				PROFILE_DB: EMPTY_PROFILE_DB,
-			},
-			AUTHED_PROPS,
-			{ intent: "bare intent survives" },
-		);
-		assert.equal(searchCalls.length, 1);
-		assert.equal(new URL(searchCalls[0]).searchParams.get("q"), "bare intent survives");
-	} finally {
-		globalThis.fetch = originalFetch;
-	}
-});
-
-test("search_mentors keeps the ADPList profile when the D1 stored-context read throws", async () => {
-	const originalFetch = globalThis.fetch;
-	const searchCalls = [];
-	globalThis.fetch = async (url) => {
-		if (String(url).includes("/users/profile/me")) return jsonResponse(PROFILE_ME_RESPONSE);
-		searchCalls.push(String(url));
-		return jsonResponse({ results: [], queryID: "q", indexUsed: "explore" });
-	};
-	const throwingDb = {
-		prepare: () => ({
-			bind: () => ({
-				first: async () => {
-					throw new Error("D1 hiccup");
-				},
-			}),
-		}),
-	};
-
-	try {
-		await searchMentors(
-			{
-				SEARCH_SERVICE_URL: "https://search.example",
-				AUTH_SERVICE_URL: "https://auth.example",
-				PROFILE_DB: throwingDb,
-			},
-			AUTHED_PROPS,
-			{ intent: "discovery interview help" },
-		);
-		const q = new URL(searchCalls[0]).searchParams.get("q");
-		assert.match(q, /Senior Product Manager at Finch Fintech/);
-		assert.match(q, /Current request: discovery interview help/);
+		assert.doesNotMatch(q, /Stored ADPList career context/);
 	} finally {
 		globalThis.fetch = originalFetch;
 	}
@@ -2032,4 +2158,230 @@ test("region-style adplist-bucket S3 photo hosts are rewritten to the CSP-allowl
 		"https://adplist-bucket.s3.amazonaws.com/media/profile_photos/abc.webp",
 	);
 	assert.equal(out.mentors[2].profile_photo_url, "https://lh3.googleusercontent.com/photo.jpg");
+});
+
+function employerMentor(index, employer) {
+	return {
+		name: `Mentor ${index}`,
+		slug: `mentor-${index}`,
+		title: "Product Designer",
+		employer,
+		country: { iso: "US" },
+	};
+}
+
+test("employerCandidate anchors on a plural people noun or relative pronoun, no capitalisation gate", () => {
+	assert.equal(employerCandidate("find me mentors who work at Google"), "Google");
+	assert.equal(employerCandidate("mentors at google who can review my portfolio"), "google");
+	assert.equal(employerCandidate("designers from Google DeepMind, senior"), "Google DeepMind");
+	assert.equal(employerCandidate("someone working for the New York Times"), "New York Times");
+	assert.equal(employerCandidate("mentors who work at Johnson and Johnson"), "Johnson and Johnson");
+	assert.equal(employerCandidate("mentors who work at Bank of America"), "Bank of America");
+	assert.equal(employerCandidate("I want mentors who work at Google"), "Google");
+	assert.equal(employerCandidate("We are seeking people employed by Meta"), "Meta");
+	// The realistic shape: the intent describes the member too.
+	assert.equal(
+		employerCandidate(
+			"Senior product designer at Shopify with 3 years experience, wants to move into product management; looking for mentors who work at Google",
+		),
+		"Google",
+	);
+	assert.equal(
+		employerCandidate("Mid-level UX designer at Meta looking for design leaders from Google DeepMind"),
+		"Google DeepMind",
+	);
+	assert.equal(
+		employerCandidate("Stored ADPList career context: Role: PM at Google\nCurrent request: mentors who work at Stripe"),
+		"Stripe",
+	);
+	// Real intents from claude.ai: sentence punctuation ends the company.
+	assert.equal(
+		employerCandidate(
+			"Looking for mentors who currently work at Google. Founder and CEO of a startup in San Francisco, interested in connecting with Googlers across product, design, and engineering.",
+		),
+		"Google",
+	);
+	assert.equal(
+		employerCandidate("Mentors who currently work at Google. I want to talk to people employed at Google specifically."),
+		"Google",
+	);
+	// The member's own employer follows a singular title and never matches.
+	assert.equal(employerCandidate("Senior PM at Google, wants design mentorship"), "");
+	assert.equal(employerCandidate("I'm a PM at Google who wants help transitioning to design"), "");
+	assert.equal(employerCandidate("I need a design mentor because I work at Google"), "");
+	assert.equal(employerCandidate("I've been working at Google and want design mentorship"), "");
+	assert.equal(employerCandidate("help transitioning from design to product management"), "");
+	assert.equal(employerCandidate("senior product designer for portfolio review"), "");
+});
+
+test("search_mentors keeps the role intent when filtering employer hits", async () => {
+	const originalFetch = globalThis.fetch;
+	const requests = [];
+	globalThis.fetch = async (url) => {
+		const parsed = new URL(url);
+		requests.push({ q: parsed.searchParams.get("q"), pageSize: parsed.searchParams.get("pageSize") });
+		if (parsed.searchParams.get("q") === "Google") {
+			return jsonResponse({
+				results: [
+					{ ...employerMentor(1, "Google"), title: "Senior Product Manager" },
+					{ ...employerMentor(2, "Google"), title: "Staff Software Engineer" },
+					{ ...employerMentor(3, "Google"), title: "Group Product Manager" },
+				],
+				indexUsed: "explore",
+			});
+		}
+		return jsonResponse({
+			results: Array.from({ length: 9 }, (_, i) => ({ ...employerMentor(i + 10, "Other"), title: "Product Manager" })),
+			indexUsed: "explore",
+		});
+	};
+
+	try {
+		const result = await searchMentors(
+			{ SEARCH_SERVICE_URL: "https://search.example", AUTH_SERVICE_URL: "https://auth.example" },
+			undefined,
+			{ intent: "product managers who work at Google" },
+		);
+		assert.equal(requests[0].q, "Google");
+		assert.equal(requests[0].pageSize, "72");
+		assert.deepEqual(
+			result.mentors.slice(0, 2).map((mentor) => mentor.slug),
+			["mentor-1", "mentor-3"],
+		);
+		assert.ok(!result.mentors.some((mentor) => mentor.slug === "mentor-2"));
+		assert.equal(result.mentors.length, 9);
+	} finally {
+		globalThis.fetch = originalFetch;
+	}
+});
+
+test("search_mentors puts employer matches first and tops up to nine from the intent path", async () => {
+	const originalFetch = globalThis.fetch;
+	const queries = [];
+	globalThis.fetch = async (url) => {
+		const q = new URL(url).searchParams.get("q");
+		queries.push(q);
+		if (q === "Google") {
+			return jsonResponse({
+				results: [
+					employerMentor(1, "Google"),
+					employerMentor(2, "Meta"),
+					employerMentor(3, "Google DeepMind"),
+					employerMentor(4, "Googleplex Consulting"),
+				],
+				queryID: "bare",
+				indexUsed: "explore",
+			});
+		}
+		return jsonResponse({
+			results: [employerMentor(1, "Google"), ...[5, 6, 7, 8, 9, 10, 11, 12].map((i) => employerMentor(i, "Other"))],
+			queryID: "intent",
+			indexUsed: "explore",
+		});
+	};
+
+	try {
+		const result = await searchMentors(
+			{ SEARCH_SERVICE_URL: "https://search.example", AUTH_SERVICE_URL: "https://auth.example" },
+			undefined,
+			{ intent: "find me mentors who work at Google" },
+		);
+
+		assert.deepEqual(queries, ["Google", "find me mentors who work at Google"]);
+		assert.equal(result.mentors.length, 9);
+		assert.equal(result.mentors[0].slug, "mentor-1");
+		assert.equal(result.mentors[0].why_match, "Works at Google.");
+		assert.equal(result.mentors.filter((mentor) => mentor.why_match.startsWith("Works at")).length, 1);
+		assert.ok(!result.mentors.some((mentor) => mentor.slug === "mentor-4"));
+		assert.equal(new Set(result.mentors.map((mentor) => mentor.slug)).size, 9);
+	} finally {
+		globalThis.fetch = originalFetch;
+	}
+});
+
+test("search_mentors treats a place as nobody's employer", async () => {
+	const originalFetch = globalThis.fetch;
+	const queries = [];
+	globalThis.fetch = async (url) => {
+		queries.push(new URL(url).searchParams.get("q"));
+		return jsonResponse({
+			results: [
+				...Array.from({ length: 9 }, (_, i) => employerMentor(i, "New York Times")),
+				employerMentor(9, "Google LLC"),
+			],
+			indexUsed: "explore",
+		});
+	};
+
+	try {
+		const result = await searchMentors(
+			{ SEARCH_SERVICE_URL: "https://search.example", AUTH_SERVICE_URL: "https://auth.example" },
+			undefined,
+			{ intent: "mentors from New York" },
+		);
+		// No employer hit → the name path (#86 capitalised run) and intent path run as on main.
+		assert.equal(queries[0], "New York");
+		assert.ok(queries.includes("mentors from New York"));
+		assert.ok(result.mentors.every((mentor) => !mentor.why_match.startsWith("Works at")));
+
+		const google = await searchMentors(
+			{ SEARCH_SERVICE_URL: "https://search.example", AUTH_SERVICE_URL: "https://auth.example" },
+			undefined,
+			{ intent: "mentors from Google" },
+		);
+		assert.equal(google.mentors[0].why_match, "Works at Google LLC.");
+	} finally {
+		globalThis.fetch = originalFetch;
+	}
+});
+
+test("search_mentors returns only employer matches when they fill the requested size", async () => {
+	const originalFetch = globalThis.fetch;
+	const queries = [];
+	globalThis.fetch = async (url) => {
+		queries.push(new URL(url).searchParams.get("q"));
+		return jsonResponse({
+			results: Array.from({ length: 12 }, (_, i) => employerMentor(i, "Google")),
+			indexUsed: "explore",
+		});
+	};
+
+	try {
+		const result = await searchMentors(
+			{ SEARCH_SERVICE_URL: "https://search.example", AUTH_SERVICE_URL: "https://auth.example" },
+			undefined,
+			{ intent: "mentors at google" },
+		);
+		assert.deepEqual(queries, ["google"]);
+		assert.equal(result.mentors.length, 9);
+		assert.ok(result.mentors.every((mentor) => mentor.why_match === "Works at Google."));
+	} finally {
+		globalThis.fetch = originalFetch;
+	}
+});
+
+test("search_mentors behaves as before when no mentor works at the requested company", async () => {
+	const originalFetch = globalThis.fetch;
+	const queries = [];
+	globalThis.fetch = async (url) => {
+		queries.push(new URL(url).searchParams.get("q"));
+		return jsonResponse({
+			results: Array.from({ length: 9 }, (_, i) => employerMentor(i, "Other Co")),
+			indexUsed: "explore",
+		});
+	};
+
+	try {
+		const result = await searchMentors(
+			{ SEARCH_SERVICE_URL: "https://search.example", AUTH_SERVICE_URL: "https://auth.example" },
+			undefined,
+			{ intent: "mentors who work at Acme Tiny Startup" },
+		);
+		assert.equal(queries[0], "Acme Tiny Startup");
+		assert.ok(queries.includes("mentors who work at Acme Tiny Startup"));
+		assert.equal(result.mentors.length, 9);
+		assert.ok(result.mentors.every((mentor) => !mentor.why_match.startsWith("Works at")));
+	} finally {
+		globalThis.fetch = originalFetch;
+	}
 });

@@ -1,3 +1,5 @@
+import { normalizeImageUrl } from "./profile.ts";
+import { orReadTimeout, READ_TIMEOUT_MS } from "./readTimeout.ts";
 import type { McpUserProps } from "./types";
 
 export type ListMySessionsInput = {
@@ -273,9 +275,12 @@ async function fetchMeetingInstances(
 	const baseUrl = requireMeetingsServiceUrl(env);
 	requireAuthenticatedUser(props, "list_my_sessions");
 
-	const response = await fetch(buildListMySessionsUrl(baseUrl, input), {
-		headers: buildHeaders(props),
-	});
+	const signal = AbortSignal.timeout(READ_TIMEOUT_MS);
+	const response = await orReadTimeout(
+		signal,
+		"meetings-service sessions",
+		fetch(buildListMySessionsUrl(baseUrl, input), { headers: buildHeaders(props), signal }),
+	);
 
 	if (!response.ok) {
 		const body = await safeJson<CancelMeetingResponse>(response);
@@ -284,7 +289,11 @@ async function fetchMeetingInstances(
 		);
 	}
 
-	return (await response.json()) as MeetingInstancesResponse;
+	return (await orReadTimeout(
+		signal,
+		"meetings-service sessions",
+		response.json(),
+	)) as MeetingInstancesResponse;
 }
 
 function requireMeetingsServiceUrl(env: Env): string {
@@ -313,16 +322,6 @@ async function safeJson<T>(response: Response): Promise<T | undefined> {
 	} catch {
 		return undefined;
 	}
-}
-
-function normalizeImageUrl(value: unknown): string {
-	if (typeof value !== "string") return "";
-	const trimmed = value.trim();
-	if (!trimmed) return "";
-	if (trimmed.startsWith("https://")) return trimmed;
-	if (trimmed.startsWith("//")) return `https:${trimmed}`;
-	if (trimmed.startsWith("/")) return `https://adplist.org${trimmed}`;
-	return "";
 }
 
 function normalizeSource(source: string | undefined): string {
