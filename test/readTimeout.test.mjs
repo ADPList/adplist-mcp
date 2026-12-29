@@ -9,11 +9,13 @@ import {
 	respondToMentorRequest,
 } from "../src/mentor.ts";
 import { getMentorProfile } from "../src/mentorProfile.ts";
+import { searchMentors } from "../src/searchMentors.ts";
 import { cancelSession, listMySessions } from "../src/sessions.ts";
 
 const env = {
 	MEETINGS_SERVICE_URL: "https://meetings.example",
 	AUTH_SERVICE_URL: "https://auth.example",
+	SEARCH_SERVICE_URL: "https://search.example",
 };
 const props = { userId: "u1", email: null, scopes: [], cognitoAccessToken: "token" };
 
@@ -24,6 +26,19 @@ const reads = [
 	["mentor.ts listMentorRequests", () => listMentorRequests(env, props)],
 	["mentor.ts listMyMentees", () => listMyMentees(env, props)],
 	["mentorProfile.ts getMentorProfile", () => getMentorProfile(env, { mentor_slug: "sarah" })],
+	[
+		"searchMentors.ts searchMentors",
+		() => searchMentors(env, props, { intent: "help me improve my design portfolio" }),
+	],
+	[
+		"searchMentors.ts searchMentors by employer",
+		() => searchMentors(env, props, { intent: "mentors who work at Google" }),
+	],
+	[
+		"searchMentors.ts searchMentors by name",
+		() =>
+			searchMentors({ ...env, AUTH_SERVICE_URL: undefined }, props, { intent: "Regina Santika" }),
+	],
 	["sessions.ts listMySessions", () => listMySessions(env, props)],
 ];
 

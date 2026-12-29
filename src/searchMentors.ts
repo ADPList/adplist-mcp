@@ -1,4 +1,5 @@
 import { asRecord, labelsOf, splitLabels, textOf } from "./profile.ts";
+import { orReadTimeout, READ_TIMEOUT_MS, ReadTimeoutError } from "./readTimeout.ts";
 import type { McpUserProps } from "./types";
 
 export type SearchMentorsFilters = {
@@ -1105,7 +1106,9 @@ async function searchMentorsByEmployer(
 	let response: SearchServiceResponse;
 	try {
 		response = await fetchSearchMentors(url.toString(), props);
-	} catch {
+	} catch (error) {
+		// search-service is hanging: another search would only double the wait.
+		if (error instanceof ReadTimeoutError) throw error;
 		return null;
 	}
 	const wanted = employerTokens(company);
@@ -1191,7 +1194,8 @@ async function searchLiteralNameViaExplore(
 	let result: SearchMentorsOutput;
 	try {
 		result = await fetchAndMapSearchMentors(env.SEARCH_SERVICE_URL, props, nameInput, nameInput);
-	} catch {
+	} catch (error) {
+		if (error instanceof ReadTimeoutError) throw error;
 		return null;
 	}
 	const mentors = result.mentors
@@ -1526,20 +1530,30 @@ async function fetchSearchMentors(
 	url: string,
 	props: McpUserProps | undefined,
 ): Promise<SearchServiceResponse> {
-	const response = await fetch(url, {
-		headers: {
-			Accept: "application/json",
-			...(props?.cognitoAccessToken
-				? { Authorization: `Bearer ${props.cognitoAccessToken}` }
-				: {}),
-		},
-	});
+	const signal = AbortSignal.timeout(READ_TIMEOUT_MS);
+	const response = await orReadTimeout(
+		signal,
+		"search-service",
+		fetch(url, {
+			headers: {
+				Accept: "application/json",
+				...(props?.cognitoAccessToken
+					? { Authorization: `Bearer ${props.cognitoAccessToken}` }
+					: {}),
+			},
+			signal,
+		}),
+	);
 
 	if (!response.ok) {
 		throw new Error(`search-service returned HTTP ${response.status}`);
 	}
 
-	return (await response.json()) as SearchServiceResponse;
+	return (await orReadTimeout(
+		signal,
+		"search-service",
+		response.json(),
+	)) as SearchServiceResponse;
 }
 
 function buildWhyMatch(mentor: SearchServiceMentor, input: SearchMentorsInput): string {
