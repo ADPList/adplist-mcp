@@ -1,3 +1,4 @@
+import { buildSessionUrl } from "./sessionUrl.ts";
 import type { McpUserProps } from "./types";
 
 export type ListAvailabilityInput = {
@@ -173,8 +174,7 @@ export async function bookSession(
 	return {
 		status,
 		session_id: created.meetingId,
-		// Bookings dashboard — see sessions.ts session_url note.
-		session_url: "https://app.adplist.org/bookings/",
+		session_url: buildSessionUrl(),
 		expected_confirmation_time:
 			status === "confirmed"
 				? "confirmed immediately"

@@ -103,6 +103,7 @@ test("list_mentor_requests maps pending meetings to request shape", async () => 
 		assert.equal(r.duration_minutes, 45);
 		assert.equal(r.booking_notes, "Need PM transition advice");
 		assert.equal(r.source, "mcp");
+		assert.equal(r.session_url, "https://app.adplist.org/bookings/");
 		assert.ok(r.scheduled_at_iso.startsWith("2024"));
 	} finally {
 		globalThis.fetch = originalFetch;

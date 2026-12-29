@@ -1,5 +1,6 @@
 import { normalizeImageUrl } from "./profile.ts";
 import { orReadTimeout, READ_TIMEOUT_MS } from "./readTimeout.ts";
+import { buildSessionUrl } from "./sessionUrl.ts";
 import type { McpUserProps } from "./types";
 
 // ── Types ────────────────────────────────────────────────────────────
@@ -197,7 +198,7 @@ function mapMeetingToMentorRequest(meeting: RawMeeting): MentorRequest {
 		duration_minutes: Math.max(1, Math.round(duration)),
 		source: (meeting.metadata?.source || meeting.source || "web").toLowerCase(),
 		booking_notes: extractMeetingBookingNotes(meeting),
-		session_url: `https://adplist.org/meetings/${meeting.meetingId || ""}`,
+		session_url: buildSessionUrl(),
 	};
 }
 
