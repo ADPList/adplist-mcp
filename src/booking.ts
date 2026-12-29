@@ -1,3 +1,4 @@
+import { SessionChoiceRequiredError } from "./errors.ts";
 import type { McpUserProps } from "./types";
 
 export type ListAvailabilityInput = {
@@ -8,6 +9,7 @@ export type ListAvailabilityInput = {
 export type BookSessionInput = {
 	mentor_slug: string;
 	slot_iso: string;
+	session_type_id?: string;
 	user_confirmed: true;
 	note: string;
 	queryID?: string;
@@ -105,9 +107,6 @@ export function mapAvailabilityResponse(
 
 	const slots = dedupedSlots.slice(0, MAX_SLOTS).map(({ session, slot }) => {
 		const startEpoch = Number(slot.startEpoch);
-		const endEpoch = isFiniteEpoch(slot.endEpoch)
-			? Number(slot.endEpoch)
-			: startEpoch + 30 * 60;
 		return {
 			mentor_slug: mentorSlug,
 			session_id: session.sessionId!,
@@ -116,7 +115,7 @@ export function mapAvailabilityResponse(
 				startEpoch,
 				session.callerTimezone || timezone,
 			),
-			duration_minutes: Math.max(1, Math.round((endEpoch - startEpoch) / 60)),
+			duration_minutes: slotDurationMinutes(slot),
 		};
 	});
 
@@ -143,7 +142,13 @@ export async function bookSession(
 		throw new Error("book_session requires an authenticated ADPList user");
 
 	const slotIso = normalizeSlotIso(input.slot_iso);
-	const sessionId = await findSessionIdForSlot(env, props, input.mentor_slug, slotIso);
+	const sessionId = await findSessionIdForSlot(
+		env,
+		props,
+		input.mentor_slug,
+		slotIso,
+		input.session_type_id,
+	);
 	const createResponse = await fetch(buildCreateMeetingUrl(baseUrl), {
 		method: "POST",
 		headers: { ...buildHeaders(props), "Content-Type": "application/json" },
@@ -187,26 +192,39 @@ async function findSessionIdForSlot(
 	props: McpUserProps,
 	mentorSlug: string,
 	slotIso: string,
+	sessionTypeId?: string,
 ): Promise<string> {
 	const targetEpoch = Math.floor(new Date(slotIso).getTime() / 1000);
 	const availability = await fetchAvailability(env, props, {
 		mentor_slug: mentorSlug,
 		days: MAX_DAYS,
 	});
-	const exactSlot = (availability.sessions ?? [])
-		.flatMap((session) => (session.slots ?? []).map((slot) => ({ session, slot })))
-		.find(
-			({ session, slot }) =>
-				session.sessionId &&
-				isFiniteEpoch(slot.startEpoch) &&
-				Number(slot.startEpoch) === targetEpoch,
+	// One entry per session type that offers this start time.
+	const matches = new Map<string, AvailabilitySlot>();
+	for (const { sessionId, slots } of availability.sessions ?? []) {
+		if (!sessionId || matches.has(sessionId)) continue;
+		if (sessionTypeId && sessionId !== sessionTypeId) continue;
+		const slot = slots?.find(
+			({ startEpoch }) => isFiniteEpoch(startEpoch) && startEpoch === targetEpoch,
 		);
-	if (!exactSlot) {
+		if (slot) matches.set(sessionId, slot);
+	}
+
+	const [sessionId] = matches.keys();
+	if (!sessionId) {
 		throw new Error(
 			"Selected slot is no longer available. Ask the user to choose a fresh slot from list_availability.",
 		);
 	}
-	return exactSlot.session.sessionId!;
+	if (matches.size > 1) {
+		throw new SessionChoiceRequiredError(
+			Array.from(matches, ([id, slot]) => ({
+				session_type_id: id,
+				duration_minutes: slotDurationMinutes(slot),
+			})),
+		);
+	}
+	return sessionId;
 }
 
 async function fetchAvailability(
@@ -269,6 +287,11 @@ function formatSlotLocalDisplay(epochSeconds: number, timezone: string): string 
 
 function toDateParam(date: Date): string {
 	return date.toISOString().slice(0, 10);
+}
+
+function slotDurationMinutes(slot: AvailabilitySlot): number {
+	if (!isFiniteEpoch(slot.startEpoch) || !isFiniteEpoch(slot.endEpoch)) return 30;
+	return Math.max(1, Math.round((slot.endEpoch - slot.startEpoch) / 60));
 }
 
 function isFiniteEpoch(value: unknown): value is number {

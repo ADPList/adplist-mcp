@@ -308,6 +308,14 @@ export class MyMCP extends McpAgent<Env, unknown, McpUserProps> {
 						.trim()
 						.min(1)
 						.describe("UTC ISO 8601 slot returned by list_availability."),
+					session_type_id: z
+						.string()
+						.trim()
+						.min(1)
+						.optional()
+						.describe(
+							"The session type the user chose, from the session_types in a SESSION_CHOICE_REQUIRED error. Needed only when several session types start at the same time; without it, that case returns the error and books nothing. The session_id in list_availability is not the user's choice: it is only the first session type at that time.",
+						),
 					user_confirmed: z
 						.literal(true)
 						.describe(

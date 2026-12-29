@@ -260,3 +260,68 @@ test("bookSession refuses stale slots before creating a booking", async () => {
 		globalThis.fetch = originalFetch;
 	}
 });
+
+function mockSharedStart(t) {
+	const startEpoch = 1_700_000_000;
+	return t.mock.method(globalThis, "fetch", async (_url, init = {}) =>
+		init.method === "POST"
+			? Response.json({ meetingId: "meeting-1", status: "AWAITING_CONFIRMATION" })
+			: Response.json({
+					timezone: "UTC",
+					sessions: [
+						{ sessionId: "short", slots: [{ startEpoch, endEpoch: startEpoch + 1_800 }] },
+						{ sessionId: "long", slots: [{ startEpoch, endEpoch: startEpoch + 3_600 }] },
+						{ sessionId: "other-time", slots: [{ startEpoch: startEpoch + 7_200 }] },
+					],
+				}),
+	);
+}
+
+const postsOf = (request) =>
+	request.mock.calls.filter((call) => call.arguments[1]?.method === "POST");
+
+const bookSharedStart = (extra) =>
+	bookSession(
+		{ MEETINGS_SERVICE_URL: "https://meetings.example" },
+		{ userId: "u1", email: null, scopes: [], cognitoAccessToken: "token" },
+		{
+			mentor_slug: "mentor",
+			slot_iso: "2023-11-14T22:13:20.000Z",
+			note: "Help",
+			user_confirmed: true,
+			...extra,
+		},
+	);
+
+test("bookSession asks for a choice and posts nothing when session types share a start time", async (t) => {
+	const request = mockSharedStart(t);
+	await assert.rejects(bookSharedStart(), {
+		name: "SessionChoiceRequiredError",
+		options: [
+			{ session_type_id: "short", duration_minutes: 30 },
+			{ session_type_id: "long", duration_minutes: 60 },
+		],
+	});
+	assert.equal(postsOf(request).length, 0);
+});
+
+for (const session_type_id of ["short", "long"]) {
+	test(`bookSession books the requested "${session_type_id}" type at a shared start time`, async (t) => {
+		const request = mockSharedStart(t);
+		await bookSharedStart({ session_type_id });
+		const posts = postsOf(request);
+		assert.equal(posts.length, 1);
+		assert.equal(JSON.parse(posts[0].arguments[1].body).sessionId, session_type_id);
+	});
+}
+
+test("bookSession never substitutes another type when the requested one lacks the slot", async (t) => {
+	const request = mockSharedStart(t);
+	await assert.rejects(bookSharedStart({ session_type_id: "other-time" }), /no longer available/);
+	assert.equal(postsOf(request).length, 0);
+});
+
+test("book_session exposes session_type_id as an optional input", () => {
+	const book = indexSource.slice(indexSource.indexOf('"book_session"'));
+	assert.match(book, /session_type_id: z\s*\.string\(\)\s*\.trim\(\)\s*\.min\(1\)\s*\.optional\(\)/);
+});

@@ -17,7 +17,6 @@ function mockBooking(t, created) {
 		sessions: [
 			{ slots: [{ startEpoch: 1700000000 }] },
 			{ sessionId: "first", slots: [{ startEpoch: 1700000000 }] },
-			{ sessionId: "second", slots: [{ startEpoch: 1700000000 }] },
 		],
 	});
 	return t.mock.method(globalThis, "fetch", async (_url, init) =>
@@ -81,7 +80,7 @@ test("booking rejects an invalid datetime or missing credentials before availabi
 	assert.equal(request.mock.callCount(), 0);
 });
 
-test("offset-equivalent booking uses the first eligible session, trims the note and omits empty attribution", async (t) => {
+test("offset-equivalent booking skips sessions without an ID, trims the note and omits empty attribution", async (t) => {
 	const request = mockBooking(
 		t,
 		Response.json({ meetingId: "id", autoAccepted: true, status: "AWAITING_CONFIRMATION" }),

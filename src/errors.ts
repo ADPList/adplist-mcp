@@ -1,6 +1,7 @@
 export type McpErrorCode =
 	| "AUTH_EXPIRED"
 	| "SLOT_GONE"
+	| "SESSION_CHOICE_REQUIRED"
 	| "RATE_LIMITED"
 	| "UPSTREAM_UNAVAILABLE"
 	| "CONFIG_ERROR"
@@ -19,7 +20,33 @@ export type StructuredMcpError = {
 	};
 };
 
+export type SessionTypeOption = {
+	session_type_id: string;
+	duration_minutes: number;
+};
+
+// Thrown before any booking is created, so the caller can choose and retry.
+export class SessionChoiceRequiredError extends Error {
+	readonly options: SessionTypeOption[];
+
+	constructor(options: SessionTypeOption[]) {
+		super("Several session types start at this time. No session was booked.");
+		this.name = "SessionChoiceRequiredError";
+		this.options = options;
+	}
+}
+
 export function formatToolError(error: unknown): StructuredMcpError {
+	if (error instanceof SessionChoiceRequiredError) {
+		return structuredError(
+			"SESSION_CHOICE_REQUIRED",
+			error.message,
+			false,
+			"Ask the user which session type to book, then call book_session again with that option's session_type_id.",
+			{ session_types: error.options },
+		);
+	}
+
 	const message = errorMessage(error);
 	const lower = message.toLowerCase();
 	const status = httpStatusFromMessage(message);
