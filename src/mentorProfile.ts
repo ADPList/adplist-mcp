@@ -1,4 +1,5 @@
 import { asRecord, labelsOf, splitLabels, textOf, truncate } from "./profile.ts";
+import { orReadTimeout, READ_TIMEOUT_MS } from "./readTimeout.ts";
 
 export type GetMentorProfileInput = {
 	mentor_slug: string;
@@ -73,16 +74,27 @@ export async function getMentorProfile(
 	const slug = mentorSlugFromInput(input.mentor_slug);
 	if (!slug) throw new Error("mentor_slug is required");
 
-	const profileResponse = await fetch(buildMentorProfileUrl(baseUrl, slug), {
-		headers: { Accept: "application/json" },
-	});
+	const signal = AbortSignal.timeout(READ_TIMEOUT_MS);
+	const profileResponse = await orReadTimeout(
+		signal,
+		"mentor profile lookup",
+		fetch(buildMentorProfileUrl(baseUrl, slug), {
+			headers: { Accept: "application/json" },
+			signal,
+		}),
+	);
 	if (profileResponse.status === 404) {
 		throw new Error(`No ADPList mentor found for slug "${slug}".`);
 	}
 	if (!profileResponse.ok) {
 		throw new Error(`mentor profile lookup returned HTTP ${profileResponse.status}`);
 	}
-	const data = asRecord(((await profileResponse.json()) as { data?: unknown }).data);
+	const profileBody = (await orReadTimeout(
+		signal,
+		"mentor profile lookup",
+		profileResponse.json(),
+	)) as { data?: unknown };
+	const data = asRecord(profileBody.data);
 	if (Object.keys(data).length === 0) {
 		throw new Error(`No ADPList mentor found for slug "${slug}".`);
 	}
@@ -148,6 +160,7 @@ async function fetchMentorStats(
 	try {
 		const response = await fetch(buildMentorStatisticsUrl(baseUrl, opts), {
 			headers: { Accept: "application/json" },
+			signal: AbortSignal.timeout(READ_TIMEOUT_MS),
 		});
 		if (!response.ok) return { average_rating: null, reviews_count: null };
 		const body = (await response.json()) as {
@@ -173,6 +186,7 @@ async function fetchMentorReviews(
 	try {
 		const response = await fetch(buildMentorReviewsUrl(baseUrl, opts), {
 			headers: { Accept: "application/json" },
+			signal: AbortSignal.timeout(READ_TIMEOUT_MS),
 		});
 		if (!response.ok) return [];
 		const body = (await response.json()) as { data?: unknown };

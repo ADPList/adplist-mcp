@@ -1,3 +1,4 @@
+import { orReadTimeout, READ_TIMEOUT_MS, ReadTimeoutError } from "./readTimeout.ts";
 import type { McpUserProps } from "./types";
 
 export type ListJournalsInput = {
@@ -131,6 +132,9 @@ export type SearchJournalLearningsOutput = {
 
 export type ReadJournalOutput = JournalItem;
 
+// Shared by every page of one listing, so a long run of empty or filtered pages
+// cannot keep a tool call going for minutes.
+const JOURNAL_PAGING_TIMEOUT_MS = 30_000;
 const DEFAULT_JOURNAL_LIMIT = 30;
 const MAX_JOURNAL_LIMIT = 100;
 const DEFAULT_LEARNING_LIMIT = 20;
@@ -222,12 +226,25 @@ export async function listJournals(
 	let page = 1;
 	let totalPages = 1;
 	let totalItems = 0;
+	const deadline = Date.now() + JOURNAL_PAGING_TIMEOUT_MS;
 
 	while (journals.length < limit && page <= totalPages) {
-		const response = await fetch(buildListJournalsUrl(baseUrl, { ...input, limit }, page), {
-			headers: buildHeaders(props),
-		});
-		const body = await safeJson<ListJournalsResponse>(response);
+		const remainingMs = deadline - Date.now();
+		if (remainingMs <= 0) throw new ReadTimeoutError("meetings-service journals");
+		const signal = AbortSignal.timeout(Math.min(READ_TIMEOUT_MS, remainingMs));
+		const response = await orReadTimeout(
+			signal,
+			"meetings-service journals",
+			fetch(buildListJournalsUrl(baseUrl, { ...input, limit }, page), {
+				headers: buildHeaders(props),
+				signal,
+			}),
+		);
+		const body = await safeJson<ListJournalsResponse>(
+			response,
+			signal,
+			"meetings-service journals",
+		);
 
 		if (!response.ok) {
 			throw new Error(
@@ -305,10 +322,16 @@ export async function readJournal(
 	const journalId = input.journal_id.trim();
 	if (!journalId) throw new Error("journal_id is required");
 
-	const response = await fetch(buildReadJournalUrl(baseUrl, journalId), {
-		headers: buildHeaders(props),
-	});
-	const body = await safeJson<JournalRecord>(response);
+	const signal = AbortSignal.timeout(READ_TIMEOUT_MS);
+	const response = await orReadTimeout(
+		signal,
+		"meetings-service journal",
+		fetch(buildReadJournalUrl(baseUrl, journalId), {
+			headers: buildHeaders(props),
+			signal,
+		}),
+	);
+	const body = await safeJson<JournalRecord>(response, signal, "meetings-service journal");
 
 	if (!response.ok) {
 		throw new Error(
@@ -495,10 +518,17 @@ function buildHeaders(props: McpUserProps | undefined): HeadersInit {
 	};
 }
 
-async function safeJson<T>(response: Response): Promise<T | undefined> {
+async function safeJson<T>(
+	response: Response,
+	signal: AbortSignal,
+	label: string,
+): Promise<T | undefined> {
 	try {
-		return (await response.json()) as T;
-	} catch {
+		return (await orReadTimeout(signal, label, response.json())) as T;
+	} catch (error) {
+		// A stalled success must not look like an empty result; a stalled error
+		// body still leaves the caller the HTTP status.
+		if (response.ok && error instanceof ReadTimeoutError) throw error;
 		return undefined;
 	}
 }
