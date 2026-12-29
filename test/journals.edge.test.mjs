@@ -153,3 +153,73 @@ test("learning search requires every tag and term across participant, title and 
 	);
 	assert.equal(new URL(request.mock.calls[0].arguments[0]).searchParams.get("pageSize"), "100");
 });
+
+function mockJournalPages(t, journals) {
+	return t.mock.method(globalThis, "fetch", async (url) => {
+		const params = new URL(String(url)).searchParams;
+		const page = Number(params.get("page"));
+		const pageSize = Number(params.get("pageSize"));
+		return Response.json({
+			journals: journals.slice((page - 1) * pageSize, page * pageSize),
+			totalPages: Math.ceil(journals.length / pageSize),
+			totalItems: journals.length,
+			currentPage: page,
+		});
+	});
+}
+
+function learningJournals(count, createdOn = 2000) {
+	return Array.from({ length: count }, (_, index) => ({
+		journalId: `j${index + 1}`,
+		title: `Journal ${index + 1}`,
+		createdOn,
+		summary: { insights: { string: `Insight ${index + 1}` } },
+	}));
+}
+
+test("learning search over 101 journals is flagged as truncated", async (t) => {
+	const request = mockJournalPages(t, learningJournals(101));
+	const result = await searchJournalLearnings(env, props, { limit: 100 });
+	assert.equal(result.learnings.length, 100);
+	assert.equal(result.truncated, true);
+	assert.match(result.message, /stopped after 100 journals/);
+	assert.equal(request.mock.callCount(), 1);
+});
+
+test("a truncated learning search with no matches still says it was partial", async (t) => {
+	mockJournalPages(t, learningJournals(101));
+	const result = await searchJournalLearnings(env, props, { query: "unmatched" });
+	assert.deepEqual(result.learnings, []);
+	assert.equal(result.truncated, true);
+	assert.match(result.message, /stopped after 100 journals/);
+});
+
+for (const count of [0, 1, 99, 100]) {
+	test(`learning search over ${count} journals is not flagged as truncated`, async (t) => {
+		mockJournalPages(t, learningJournals(count));
+		const result = await searchJournalLearnings(env, props);
+		assert.equal("truncated" in result, false);
+		assert.doesNotMatch(result.message, /stopped after/);
+	});
+}
+
+test("learning search flags matches cut from the last page under since_iso", async (t) => {
+	// Page 1 holds 99 matches and page 2 holds 2, so every page is read but one match is dropped.
+	mockJournalPages(t, [
+		...learningJournals(1, 1),
+		...learningJournals(99),
+		...learningJournals(2),
+	]);
+	const result = await searchJournalLearnings(env, props, {
+		since_iso: "1970-01-01T00:00:01.000Z",
+	});
+	assert.equal(result.truncated, true);
+});
+
+test("learning search over 101 journals is complete when since_iso leaves 100 across all pages", async (t) => {
+	mockJournalPages(t, [...learningJournals(1, 1), ...learningJournals(100)]);
+	const result = await searchJournalLearnings(env, props, {
+		since_iso: "1970-01-01T00:00:01.000Z",
+	});
+	assert.equal("truncated" in result, false);
+});
