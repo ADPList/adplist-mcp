@@ -1,3 +1,4 @@
+import { orReadTimeout, READ_TIMEOUT_MS, ReadTimeoutError } from "./readTimeout.ts";
 import type { McpUserProps } from "./types";
 
 export type ListJournalsInput = {
@@ -125,12 +126,17 @@ export type SearchJournalLearningsOutput = {
 	tags: string[];
 	since_iso?: string;
 	limit: number;
+	/** Set only when the search stopped at LEARNING_FETCH_LIMIT with journals left unsearched. */
+	truncated?: boolean;
 	source_priority: ["journal", "profile_context", "daily_notes", "sessions_supporting_evidence"];
 	fallback_allowed: boolean;
 };
 
 export type ReadJournalOutput = JournalItem;
 
+// Shared by every page of one listing, so a long run of empty or filtered pages
+// cannot keep a tool call going for minutes.
+const JOURNAL_PAGING_TIMEOUT_MS = 30_000;
 const DEFAULT_JOURNAL_LIMIT = 30;
 const MAX_JOURNAL_LIMIT = 100;
 const DEFAULT_LEARNING_LIMIT = 20;
@@ -213,6 +219,14 @@ export async function listJournals(
 	props: McpUserProps | undefined,
 	input: ListJournalsInput = {},
 ): Promise<ListJournalsOutput> {
+	return (await collectJournals(env, props, input)).output;
+}
+
+async function collectJournals(
+	env: Env,
+	props: McpUserProps | undefined,
+	input: ListJournalsInput,
+): Promise<{ output: ListJournalsOutput; truncated: boolean }> {
 	const baseUrl = requireMeetingsServiceUrl(env);
 	requireAuthenticatedUser(props, "list_journals");
 	const limit = normalizeJournalLimit(input.limit);
@@ -222,12 +236,25 @@ export async function listJournals(
 	let page = 1;
 	let totalPages = 1;
 	let totalItems = 0;
+	const deadline = Date.now() + JOURNAL_PAGING_TIMEOUT_MS;
 
 	while (journals.length < limit && page <= totalPages) {
-		const response = await fetch(buildListJournalsUrl(baseUrl, { ...input, limit }, page), {
-			headers: buildHeaders(props),
-		});
-		const body = await safeJson<ListJournalsResponse>(response);
+		const remainingMs = deadline - Date.now();
+		if (remainingMs <= 0) throw new ReadTimeoutError("meetings-service journals");
+		const signal = AbortSignal.timeout(Math.min(READ_TIMEOUT_MS, remainingMs));
+		const response = await orReadTimeout(
+			signal,
+			"meetings-service journals",
+			fetch(buildListJournalsUrl(baseUrl, { ...input, limit }, page), {
+				headers: buildHeaders(props),
+				signal,
+			}),
+		);
+		const body = await safeJson<ListJournalsResponse>(
+			response,
+			signal,
+			"meetings-service journals",
+		);
 
 		if (!response.ok) {
 			throw new Error(
@@ -241,18 +268,21 @@ export async function listJournals(
 			.filter((journal) => isOnOrAfter(journal.createdOn, sinceMs))
 			.map((journal) => mapJournal(journal, Boolean(input.with_content)));
 		journals.push(...pageItems);
-		if ((body?.journals ?? []).length === 0) break;
 		page += 1;
 	}
 
 	return {
-		journals: journals.slice(0, limit),
-		limit,
-		...(sinceIso ? { since_iso: sinceIso } : {}),
-		with_content: Boolean(input.with_content),
-		total_items: totalItems,
-		total_pages: totalPages,
-		pages_read: page - 1,
+		output: {
+			journals: journals.slice(0, limit),
+			limit,
+			...(sinceIso ? { since_iso: sinceIso } : {}),
+			with_content: Boolean(input.with_content),
+			total_items: totalItems,
+			total_pages: totalPages,
+			pages_read: page - 1,
+		},
+		// Matches were cut off, or the limit was reached with pages still unread.
+		truncated: journals.length > limit || page <= totalPages,
 	};
 }
 
@@ -264,7 +294,7 @@ export async function searchJournalLearnings(
 	requireAuthenticatedUser(props, "search_journal_learnings");
 	const limit = normalizeLearningLimit(input.limit);
 	const normalizedTags = normalizeTags(input.tags);
-	const journals = await listJournals(env, props, {
+	const { output: journals, truncated } = await collectJournals(env, props, {
 		limit: LEARNING_FETCH_LIMIT,
 		since_iso: input.since_iso,
 		with_content: true,
@@ -274,18 +304,22 @@ export async function searchJournalLearnings(
 		journalMatchesLearningFilters(journal, terms, normalizedTags),
 	);
 	const learnings = filteredJournals.flatMap(extractLearningsFromJournal).slice(0, limit);
+	const message =
+		learnings.length > 0
+			? "Curated ADPList learnings from journal/session-summary artifacts. Use these as the primary answer; sessions should only be cited as supporting evidence if separately requested."
+			: "I don't have curated journal learnings for this ADPList query yet. I found no matching journal learning entries; ask before extracting candidate learnings from raw sessions instead of silently substituting session history.";
 	return {
 		learnings,
-		message:
-			learnings.length > 0
-				? "Curated ADPList learnings from journal/session-summary artifacts. Use these as the primary answer; sessions should only be cited as supporting evidence if separately requested."
-				: "I don't have curated journal learnings for this ADPList query yet. I found no matching journal learning entries; ask before extracting candidate learnings from raw sessions instead of silently substituting session history.",
+		message: truncated
+			? `${message} This search stopped after ${LEARNING_FETCH_LIMIT} journals with more left unsearched, so matching learnings may be missing.`
+			: message,
 		...(input.query ? { query: input.query } : {}),
 		...(input.project ? { project: input.project } : {}),
 		...(input.area ? { area: input.area } : {}),
 		tags: normalizedTags,
 		...(journals.since_iso ? { since_iso: journals.since_iso } : {}),
 		limit,
+		...(truncated ? { truncated } : {}),
 		source_priority: [
 			"journal",
 			"profile_context",
@@ -306,10 +340,16 @@ export async function readJournal(
 	const journalId = input.journal_id.trim();
 	if (!journalId) throw new Error("journal_id is required");
 
-	const response = await fetch(buildReadJournalUrl(baseUrl, journalId), {
-		headers: buildHeaders(props),
-	});
-	const body = await safeJson<JournalRecord>(response);
+	const signal = AbortSignal.timeout(READ_TIMEOUT_MS);
+	const response = await orReadTimeout(
+		signal,
+		"meetings-service journal",
+		fetch(buildReadJournalUrl(baseUrl, journalId), {
+			headers: buildHeaders(props),
+			signal,
+		}),
+	);
+	const body = await safeJson<JournalRecord>(response, signal, "meetings-service journal");
 
 	if (!response.ok) {
 		throw new Error(
@@ -496,10 +536,17 @@ function buildHeaders(props: McpUserProps | undefined): HeadersInit {
 	};
 }
 
-async function safeJson<T>(response: Response): Promise<T | undefined> {
+async function safeJson<T>(
+	response: Response,
+	signal: AbortSignal,
+	label: string,
+): Promise<T | undefined> {
 	try {
-		return (await response.json()) as T;
-	} catch {
+		return (await orReadTimeout(signal, label, response.json())) as T;
+	} catch (error) {
+		// A stalled success must not look like an empty result; a stalled error
+		// body still leaves the caller the HTTP status.
+		if (response.ok && error instanceof ReadTimeoutError) throw error;
 		return undefined;
 	}
 }

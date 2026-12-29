@@ -10,8 +10,8 @@
 
 <p align="center">
   <a href="#install"><img alt="Install" src="https://img.shields.io/badge/install-Claude%20apps%20%2B%20Claude%20Code-d97757"></a>
-  <a href="https://adplist.org"><img alt="Mentors" src="https://img.shields.io/badge/mentors-1M%2B%20community-success"></a>
-  <img alt="Free 1:1 mentorship" src="https://img.shields.io/badge/price-free-blue">
+  <a href="https://adplist.org"><img alt="People in 160+ countries completed a session in the last 12 months" src="https://img.shields.io/badge/sessions-160%2B%20countries%20(last%2012%20months)-success"></a>
+  <img alt="Free to sign up and browse" src="https://img.shields.io/badge/free%20to-sign%20up%20%26%20browse-blue">
 </p>
 
 ---
@@ -20,7 +20,7 @@
 
 The best career advice you'll ever get is from a person who's already done the thing you're trying to do. The problem is finding them, figuring out when they're free, and actually getting on their calendar — usually across three browser tabs and a week of back-and-forth.
 
-ADPList already solved the hard part: **1M+ people who volunteer their time to mentor others, for free.** Designers, PMs, engineers, founders, and leaders from companies like Google, Stripe, Figma, and Netflix. This connector puts all of them one sentence away inside Claude.
+ADPList already solved the hard part: **a mentorship marketplace, free to sign up and browse, where people in 160+ countries completed a session in the last 12 months.** Mentors volunteer their time: designers, PMs, engineers, founders, and leaders from companies like Google, Stripe, Figma, and Netflix. This connector puts all of them one sentence away inside Claude.
 
 Tell Claude what you're working through — *"I'm a designer trying to break into product"* — and it searches ADPList for the right mentors, shows you who's a fit, finds an open slot, and books the session. The whole loop, in the chat you're already in.
 
@@ -43,7 +43,7 @@ Tell Claude what you're working through — *"I'm a designer trying to break int
 
 ## Install
 
-You'll need a free [ADPList account](https://adplist.org) (the same email you sign in with). The connector points at the hosted server — there's nothing to run yourself.
+You'll need a free [ADPList account](https://adplist.org) (the same email you sign in with). Booking needs an ADPList Verified membership. The connector points at the hosted server — there's nothing to run yourself.
 
 **Server URL:** `https://mcp.adplist.org/sse`
 
@@ -199,6 +199,67 @@ Configured in `wrangler.jsonc`:
 - `PROFILE_DB` — D1 database for MCP career context
 - `MCP_OBJECT` — Durable Object binding for MCP SSE sessions
 - `routes` — custom-domain binding for `mcp.adplist.org`
+- `PUBLIC_RATE_LIMITER` — Workers Rate Limiting binding for the public tier (30 `tools/call` per minute per IP), a cheap first gate
+- `PUBLIC_RATE_LIMIT_DO` — `PublicRateLimiter` Durable Object (SQLite, migration `v2`): the strict per-IP public limit, 10 calls / 10 s and 30 calls / 60 s
+- `PUBLIC_OPT_OUT_SLUGS` — comma-separated mentor slugs hidden from the public tier
+- `AMPLITUDE_API_KEY` (secret, optional) — sends public-tier events and `mcp_tool_call` to Amplitude; unset, they are only logged
+- `IDENTITY_INTERNAL_API_KEY` (secret, **required** for the public tier) — `x-api-key` for identity-service's keyed `/internal/users/profile/mentor/{slug}`, the source of the visibility flags. Without it every visibility check fails closed: searches return no mentors and every profile is `NOT_FOUND`. Set it on production with `npx wrangler secret put IDENTITY_INTERNAL_API_KEY` (and on preview as below), pasting the value from AWS Secrets Manager `adplist/internalApiKey`. Never print, log, or commit it.
+
+### Public no-login tier
+
+`/public/mcp` and `/public/{chatgpt|claude|mcp|api}/mcp` serve a stateless, read-only MCP endpoint with two tools (`search_mentors`, `get_mentor_profile`) and no sign-in. It runs before the OAuth provider and never touches KV, D1, or the MCP session Durable Object; its only Durable Object is the per-IP `PublicRateLimiter`. Allowlist, visibility rules, errors, reporting, and the WAF plan: [`docs/public-mcp.md`](docs/public-mcp.md).
+
+### Usage event: `mcp_tool_call`
+
+Every `search_mentors` and `get_mentor_profile` call, on both tiers, emits one aggregate `mcp_tool_call` event (`src/toolCallEvent.ts`). The same JSON is written with `console.log` (Workers Logs, kept 7 days) and, when `AMPLITUDE_API_KEY` is set, posted to Amplitude via `waitUntil`. Telemetry never throws and never changes the tool response.
+
+| Property | Values |
+| --- | --- |
+| `tool` | `search_mentors` \| `get_mentor_profile` |
+| `tier` | `authenticated` \| `public` |
+| `client` | `claude` \| `chatgpt` \| `cursor` \| `other`, mapped from `initialize.clientInfo.name` (the raw name is never sent) |
+| `status` | `ok` \| `error` (tool errors, including rate limits and expired auth) |
+| `result_count` | mentor cards returned for search; `1`/`0` for a profile |
+| `latency_ms` | server-side handler time |
+| `is_internal_test` | `true` if the request has `X-ADPList-Test: 1` or `clientInfo.name` starts with `adplist-test` |
+
+There is no user id, email, slug, query text, IP, session id, or token. Amplitude's `device_id` is the constant `mcp-<tier>-<client>`, and `insert_id` is a random UUID for dedupe. On the public tier, `tools/call` is stateless, so `client` comes from the attribution source (`cursor` reports as `other`) and only the header sets `is_internal_test`. The public tier still emits its existing `ai_mentor_*` events as well.
+
+### Public tier preview
+
+`wrangler.preview.jsonc` deploys a separate Worker, `adplist-mcp-public-preview`, on `*.workers.dev` only: no routes or custom domain, its own rate-limit namespace, and placeholder KV/D1 IDs. KV, D1, and the `MyMCP` Durable Object are only there because `src/index.ts` exports the OAuth tier at module load; the public route never uses them. The `PublicRateLimiter` Durable Object (migration `preview-v2`) is used: without it every public tool call returns `UNAVAILABLE`.
+
+One-time setup, with preview-only resources (never the production IDs):
+
+```bash
+npx wrangler login
+npx wrangler kv namespace create adplist-mcp-public-preview-oauth   # → id
+npx wrangler d1 create adplist-mcp-profile-preview                    # → database_id
+# replace __PREVIEW_KV_ID__ and __PREVIEW_D1_ID__ in wrangler.preview.jsonc
+# required: without it every mentor is hidden. Paste the value from AWS Secrets
+# Manager adplist/internalApiKey at the prompt; never echo it or put it in a file.
+npx wrangler secret put IDENTITY_INTERNAL_API_KEY -c wrangler.preview.jsonc
+```
+
+Production needs the same secret once, from the same source:
+
+```bash
+npx wrangler secret put IDENTITY_INTERNAL_API_KEY   # default config = production Worker
+```
+
+Deploy and smoke test:
+
+```bash
+git checkout <branch> && git status            # clean tree; you are shipping what you see
+npx wrangler deploy -c wrangler.preview.jsonc   # bypasses scripts/deploy.mjs on purpose: preview only
+curl -s -X POST https://adplist-mcp-public-preview.<account>.workers.dev/public/claude/mcp \
+  -H 'Content-Type: application/json' \
+  -d '{"jsonrpc":"2.0","id":1,"method":"tools/list"}'
+node scripts/verify-public-fields.mjs \
+  --endpoint https://adplist-mcp-public-preview.<account>.workers.dev/public/mcp
+```
+
+Never run `wrangler deploy` without `-c wrangler.preview.jsonc` from this flow; the default config targets production.
 
 ### Development
 
