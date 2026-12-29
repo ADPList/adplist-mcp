@@ -72,7 +72,11 @@ export function emitAggregateEvent(
 					],
 				}),
 				signal: AbortSignal.timeout(ANALYTICS_TIMEOUT_MS),
-			}).then(() => undefined, logAnalyticsFailure),
+			})
+				.then((response) => {
+					if (!response.ok) throw Object.assign(new Error(), { name: "HttpError" });
+				})
+				.catch(logAnalyticsFailure),
 		);
 	} catch (error) {
 		// waitUntil or fetch construction failing must not surface to the caller.

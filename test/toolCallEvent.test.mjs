@@ -202,6 +202,7 @@ test("an Amplitude request that never settles is dropped in time", async () => {
 	await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
 	const realFetch = globalThis.fetch;
 	const url = `http://127.0.0.1:${server.address().port}/`;
+	const startedAt = Date.now();
 	let deadline;
 	try {
 		const warnings = await captureFailure(
@@ -215,6 +216,8 @@ test("an Amplitude request that never settles is dropped in time", async () => {
 					}),
 				]);
 				assert.equal(outcome, "dropped");
+				// A healthy but slow service still gets a fair chance to answer.
+				assert.ok(Date.now() - startedAt >= 1_500);
 			},
 		);
 		assert.deepEqual(warnings.map((line) => JSON.parse(line)), [
@@ -239,6 +242,9 @@ test("a failed Amplitude request logs only the error name", async () => {
 	);
 	assert.deepEqual(await captureFailure(() => Promise.reject("amp-key")), [
 		JSON.stringify({ event: "analytics_post_failed", error: "UnknownError" }),
+	]);
+	assert.deepEqual(await captureFailure(async () => new Response("amp-key", { status: 500 })), [
+		JSON.stringify({ event: "analytics_post_failed", error: "HttpError" }),
 	]);
 	assert.deepEqual(await captureFailure(async () => new Response("{}", { status: 200 })), []);
 });
