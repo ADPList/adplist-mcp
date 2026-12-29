@@ -14,6 +14,7 @@ import {
 	appToolMeta,
 	buildAppHtml,
 } from "../src/mcpApps.ts";
+import { SessionChoiceRequiredError, toolResponse } from "../src/errors.ts";
 
 const indexSource = readFileSync(new URL("../src/index.ts", import.meta.url), "utf8");
 const errorsSource = readFileSync(new URL("../src/errors.ts", import.meta.url), "utf8");
@@ -43,14 +44,18 @@ function renderAppWithToolResult(kind, structuredContent, options = {}) {
 			body: {},
 			documentElement: { scrollHeight: 0, scrollWidth: 0 },
 			getElementById(id) {
-				return elements[id];
+				return elements[id] ?? options.elements?.[id];
 			},
 			querySelectorAll(selector) {
 				if (selector === ".mentor-photo") return options.mentorPhotos || [];
-				return [];
+				return options.query?.(selector, elements.root.innerHTML) ?? [];
 			},
 		},
-		parent: { postMessage() {} },
+		parent: {
+			postMessage(message) {
+				options.messages?.push(message);
+			},
+		},
 		window: {
 			addEventListener(type, listener) {
 				if (type === "message") messageListeners.push(listener);
@@ -63,7 +68,7 @@ function renderAppWithToolResult(kind, structuredContent, options = {}) {
 		listener({
 			data: {
 				method: "ui/notifications/tool-result",
-				params: { structuredContent },
+				params: options.toolResult ?? { structuredContent },
 			},
 		});
 	}
@@ -189,11 +194,11 @@ test("slot picker enforces a single selection and only messages chat on explicit
 
 test("MCP App output includes visible version diagnostics for Claude verification", () => {
 	const html = buildAppHtml("mentor-cards");
-	assert.equal(UI_RESOURCE_VERSION, "v5");
-	assert.equal(APP_BUILD_LABEL, "ADPList MCP App v5");
-	assert.match(html, /ADPList MCP App v5/);
+	assert.equal(UI_RESOURCE_VERSION, "v6");
+	assert.equal(APP_BUILD_LABEL, "ADPList MCP App v6");
+	assert.match(html, /ADPList MCP App v6/);
 	assert.match(html, /aria-label="ADPList MCP App version"/);
-	assert.match(html, /appInfo: \{ name: titleForView\(\), version: "5\.0\.0" \}/);
+	assert.match(html, /appInfo: \{ name: titleForView\(\), version: "6\.0\.0" \}/);
 });
 
 test("mentor photo fallback runs for already-broken Claude-hosted images", () => {
@@ -259,9 +264,9 @@ test("slot picker groups days by the user's local date instead of UTC date", () 
 });
 
 test("UI resource constants use versioned ui:// URIs so Claude refreshes cached app resources", () => {
-	assert.equal(UI_RESOURCES.mentorCards, "ui://adplist/v5/mentor-cards.html");
-	assert.equal(UI_RESOURCES.slotPicker, "ui://adplist/v5/slot-picker.html");
-	assert.equal(UI_RESOURCES.sessionCards, "ui://adplist/v5/session-cards.html");
+	assert.equal(UI_RESOURCES.mentorCards, "ui://adplist/v6/mentor-cards.html");
+	assert.equal(UI_RESOURCES.slotPicker, "ui://adplist/v6/slot-picker.html");
+	assert.equal(UI_RESOURCES.sessionCards, "ui://adplist/v6/session-cards.html");
 });
 
 test("each widget shows friendly per-view loading copy instead of MCP jargon", () => {
@@ -323,7 +328,6 @@ test("slot picker renders viewer-local timezone labels instead of raw UTC-only t
 			{
 				mentor_slug: "ada-lovelace",
 				slot_iso: "2026-06-02T20:00:00.000Z",
-				duration_minutes: 30,
 				slot_local_display: "Tue, Jun 2 · 8:00 PM UTC",
 			},
 		],
@@ -331,6 +335,97 @@ test("slot picker renders viewer-local timezone labels instead of raw UTC-only t
 
 	assert.match(subtitle.textContent, /in your local timezone/);
 	assert.doesNotMatch(root.innerHTML, /Tue, Jun 2 · 8:00 PM UTC/);
-	assert.match(root.innerHTML, /30 min · /);
 	assert.match(root.innerHTML, /ada-lovelace/);
 });
+
+// Picks the only rendered slot, confirms it, and returns the chat message sent.
+function confirmOnlySlot(slot) {
+	const clicks = {};
+	const messages = [];
+	const { root } = renderAppWithToolResult(
+		"slot-picker",
+		{ slots: [{ mentor_slug: "ada", slot_iso: "2026-06-02T20:00:00.000Z", ...slot }] },
+		{
+			messages,
+			elements: {
+				"confirm-slot": { addEventListener: (_type, listener) => (clicks.confirm = listener) },
+			},
+			query(selector, html) {
+				if (selector !== "[data-slot]") return [];
+				const [, iso, mentor, session] = html.match(
+					/data-slot="([^"]*)" data-mentor="([^"]*)" data-session="([^"]*)"/,
+				);
+				return [
+					{
+						dataset: { slot: iso, mentor, session },
+						addEventListener: (_type, listener) => (clicks.slot = listener),
+					},
+				];
+			},
+		},
+	);
+	clicks.slot();
+	clicks.confirm();
+	const sent = messages.filter((message) => message.method === "ui/message");
+	assert.equal(sent.length, 1);
+	return { html: root.innerHTML, text: sent[0].params.content[0].text };
+}
+
+test("slot picker sends the session type of the slot the user confirmed", () => {
+	const { html, text } = confirmOnlySlot({ session_id: "type-a" });
+	assert.match(text, /session type ID type-a/);
+	// The duration is unknown, which does not make it a shared time.
+	assert.doesNotMatch(html, /Several session types|\d+ min|undefined/);
+});
+
+test("slot picker names no single type for a time shared by several session types", () => {
+	const { html, text } = confirmOnlySlot({});
+	assert.match(html, /Several session types/);
+	assert.doesNotMatch(html, /\d+ min |undefined/);
+	assert.match(text, /show me the options before booking/);
+	assert.doesNotMatch(text, /session type ID/);
+});
+
+test("booking widget lists the session types from a choice error and says nothing was booked", async () => {
+	const toolResult = await toolResponse(async () => {
+		throw new SessionChoiceRequiredError([
+			{ session_type_id: "a", title: "Career <chat>", duration_minutes: 45 },
+			{ session_type_id: "b" },
+		]);
+	});
+	const { root, subtitle } = renderAppWithToolResult("session-cards", undefined, { toolResult });
+	assert.match(subtitle.textContent, /Nothing was booked/);
+	assert.match(root.innerHTML, /Career &lt;chat&gt;/);
+	assert.match(root.innerHTML, /45 minutes/);
+	assert.match(root.innerHTML, /Session type name unavailable/);
+	assert.match(root.innerHTML, /Duration unavailable/);
+	assert.doesNotMatch(root.innerHTML, /No sessions to show/);
+	assert.match(subtitle.textContent, /Reply in chat/);
+	assert.equal(root.innerHTML.match(/Book this one on adplist\.org/g)?.length, 1);
+});
+
+for (const [name, second] of [
+	["identical", { title: "Career chat", duration_minutes: 30 }],
+	["same-title, unknown-duration", { title: "Career chat" }],
+]) {
+	test(`booking widget sends users to ADPList instead of asking them to pick between ${name} options`, () => {
+		const first = { session_type_id: "a", title: "Career chat", duration_minutes: 30 };
+		const session_types = [first, { session_type_id: "b", ...second }];
+		const renderChoice = (options) =>
+			renderAppWithToolResult("session-cards", {
+				error: { code: "SESSION_CHOICE_REQUIRED", details: { session_types: options } },
+			});
+
+		const { subtitle } = renderChoice(session_types);
+		assert.match(subtitle.textContent, /Nothing was booked.*book on adplist\.org/);
+		assert.doesNotMatch(subtitle.textContent, /Reply in chat/);
+
+		// With one clear option left, only the unclear ones point to ADPList.
+		const mixed = renderChoice([
+			...session_types,
+			{ session_type_id: "c", title: "Career chat plus", duration_minutes: 30 },
+		]);
+		assert.match(mixed.subtitle.textContent, /Reply in chat/);
+		assert.equal(mixed.root.innerHTML.match(/Book this one on adplist\.org/g)?.length, 2);
+	});
+}

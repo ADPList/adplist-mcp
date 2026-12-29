@@ -1,6 +1,7 @@
 export type McpErrorCode =
 	| "AUTH_EXPIRED"
 	| "SLOT_GONE"
+	| "SESSION_CHOICE_REQUIRED"
 	| "RATE_LIMITED"
 	| "UPSTREAM_UNAVAILABLE"
 	| "CONFIG_ERROR"
@@ -19,7 +20,35 @@ export type StructuredMcpError = {
 	};
 };
 
+export type SessionTypeOption = {
+	session_type_id: string;
+	// Absent when the session type's details could not be loaded.
+	title?: string;
+	duration_minutes?: number;
+};
+
+// Thrown before any booking request is sent, so the user can choose a session type.
+export class SessionChoiceRequiredError extends Error {
+	readonly options: SessionTypeOption[];
+
+	constructor(options: SessionTypeOption[]) {
+		super("Nothing was booked because no session type was chosen for this time.");
+		this.name = "SessionChoiceRequiredError";
+		this.options = options;
+	}
+}
+
 export function formatToolError(error: unknown): StructuredMcpError {
+	if (error instanceof SessionChoiceRequiredError) {
+		return structuredError(
+			"SESSION_CHOICE_REQUIRED",
+			error.message,
+			false,
+			"Show the user these session types and ask which one to book, then call book_session again with its session_type_id. Never guess: an option with no title, or options with the same title whose durations match or are missing, cannot be identified here, so tell the user and suggest booking those on adplist.org.",
+			{ session_types: error.options },
+		);
+	}
+
 	const message = errorMessage(error);
 	const lower = message.toLowerCase();
 	const status = httpStatusFromMessage(message);

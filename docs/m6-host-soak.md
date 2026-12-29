@@ -44,6 +44,7 @@ Cursor Settings → MCP → Add server, using the shared JSON config.
 5. Host can recover gracefully from:
     - `AUTH_EXPIRED` → reconnect/sign in again.
     - `SLOT_GONE` → call `list_availability`, then ask user to pick a fresh slot.
+    - `SESSION_CHOICE_REQUIRED` → nothing was booked; ask user to pick a session type, then retry with its `session_type_id`.
     - `RATE_LIMITED` → wait/retry instead of changing tool inputs blindly.
 
 ## 15-prompt soak set

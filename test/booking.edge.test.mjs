@@ -7,6 +7,7 @@ const props = { cognitoAccessToken: "oid" };
 const input = {
 	mentor_slug: "mentor",
 	slot_iso: "2023-11-15T00:13:20+02:00",
+	session_type_id: "second",
 	note: "  Goals  ",
 	user_confirmed: true,
 };
@@ -33,7 +34,7 @@ test("availability dates use UTC across leap day and encode the mentor as one pa
 	);
 });
 
-test("availability drops unusable starts, defaults invalid ends and clamps backwards intervals", () => {
+test("availability drops unusable starts and never reports the cell length as a duration", () => {
 	const result = mapAvailabilityResponse("m", {
 		sessions: [
 			{ slots: [{ startEpoch: 1 }] },
@@ -53,10 +54,10 @@ test("availability drops unusable starts, defaults invalid ends and clamps backw
 	});
 	assert.equal(result.timezone, "UTC");
 	assert.deepEqual(
-		result.slots.map((slot) => slot.duration_minutes),
-		[30, 1, 2],
+		result.slots.map((slot) => slot.slot_iso),
+		["1970-01-01T00:00:00.000Z", "1970-01-01T00:01:00.000Z", "1970-01-01T00:02:00.000Z"],
 	);
-	assert.equal(result.slots[0].slot_iso, "1970-01-01T00:00:00.000Z");
+	assert.ok(result.slots.every((slot) => slot.session_id === "ok" && !("duration_minutes" in slot)));
 });
 
 test("caller time zone overrides the response zone and invalid zones fall back to UTC", () => {
@@ -81,7 +82,7 @@ test("booking rejects an invalid datetime or missing credentials before availabi
 	assert.equal(request.mock.callCount(), 0);
 });
 
-test("offset-equivalent booking uses the first eligible session, trims the note and omits empty attribution", async (t) => {
+test("offset-equivalent booking uses the named session type, trims the note and omits empty attribution", async (t) => {
 	const request = mockBooking(
 		t,
 		Response.json({ meetingId: "id", autoAccepted: true, status: "AWAITING_CONFIRMATION" }),
@@ -91,7 +92,7 @@ test("offset-equivalent booking uses the first eligible session, trims the note 
 	assert.equal(result.expected_confirmation_time, "confirmed immediately");
 	assert.equal(request.mock.callCount(), 2);
 	assert.deepEqual(JSON.parse(request.mock.calls[1].arguments[1].body), {
-		sessionId: "first",
+		sessionId: "second",
 		message: "Goals",
 		startDateTime: 1700000000,
 		source: "mcp",
