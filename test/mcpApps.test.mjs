@@ -328,7 +328,6 @@ test("slot picker renders viewer-local timezone labels instead of raw UTC-only t
 			{
 				mentor_slug: "ada-lovelace",
 				slot_iso: "2026-06-02T20:00:00.000Z",
-				duration_minutes: 30,
 				slot_local_display: "Tue, Jun 2 · 8:00 PM UTC",
 			},
 		],
@@ -336,7 +335,6 @@ test("slot picker renders viewer-local timezone labels instead of raw UTC-only t
 
 	assert.match(subtitle.textContent, /in your local timezone/);
 	assert.doesNotMatch(root.innerHTML, /Tue, Jun 2 · 8:00 PM UTC/);
-	assert.match(root.innerHTML, /30 min · /);
 	assert.match(root.innerHTML, /ada-lovelace/);
 });
 
@@ -374,11 +372,13 @@ function confirmOnlySlot(slot) {
 }
 
 test("slot picker sends the session type of the slot the user confirmed", () => {
-	const { text } = confirmOnlySlot({ session_id: "type-a", duration_minutes: 30 });
+	const { html, text } = confirmOnlySlot({ session_id: "type-a" });
 	assert.match(text, /session type ID type-a/);
+	// The duration is unknown, which does not make it a shared time.
+	assert.doesNotMatch(html, /Several session types|\d+ min|undefined/);
 });
 
-test("slot picker shows no single duration or type for a time shared by several session types", () => {
+test("slot picker names no single type for a time shared by several session types", () => {
 	const { html, text } = confirmOnlySlot({});
 	assert.match(html, /Several session types/);
 	assert.doesNotMatch(html, /\d+ min |undefined/);
@@ -400,4 +400,32 @@ test("booking widget lists the session types from a choice error and says nothin
 	assert.match(root.innerHTML, /Session type name unavailable/);
 	assert.match(root.innerHTML, /Duration unavailable/);
 	assert.doesNotMatch(root.innerHTML, /No sessions to show/);
+	assert.match(subtitle.textContent, /Reply in chat/);
+	assert.equal(root.innerHTML.match(/Book this one on adplist\.org/g)?.length, 1);
 });
+
+for (const [name, second] of [
+	["identical", { title: "Career chat", duration_minutes: 30 }],
+	["same-title, unknown-duration", { title: "Career chat" }],
+]) {
+	test(`booking widget sends users to ADPList instead of asking them to pick between ${name} options`, () => {
+		const first = { session_type_id: "a", title: "Career chat", duration_minutes: 30 };
+		const session_types = [first, { session_type_id: "b", ...second }];
+		const renderChoice = (options) =>
+			renderAppWithToolResult("session-cards", {
+				error: { code: "SESSION_CHOICE_REQUIRED", details: { session_types: options } },
+			});
+
+		const { subtitle } = renderChoice(session_types);
+		assert.match(subtitle.textContent, /Nothing was booked.*book on adplist\.org/);
+		assert.doesNotMatch(subtitle.textContent, /Reply in chat/);
+
+		// With one clear option left, only the unclear ones point to ADPList.
+		const mixed = renderChoice([
+			...session_types,
+			{ session_type_id: "c", title: "Career chat plus", duration_minutes: 30 },
+		]);
+		assert.match(mixed.subtitle.textContent, /Reply in chat/);
+		assert.equal(mixed.root.innerHTML.match(/Book this one on adplist\.org/g)?.length, 2);
+	});
+}

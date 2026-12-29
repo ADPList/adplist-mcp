@@ -37,7 +37,7 @@ function toResponse(output) {
 			const startEpoch = Date.parse(slot.slot_iso) / 1000;
 			return {
 				sessionId: slot.session_id,
-				slots: [{ startEpoch, endEpoch: startEpoch + slot.duration_minutes * 60 }],
+				slots: [{ startEpoch }],
 			};
 		}),
 	};
@@ -53,10 +53,7 @@ test("mapAvailabilityResponse dedupe is idempotent, unambiguous, and complete (p
 			for (const session of response.sessions) {
 				for (const slot of session.slots) {
 					if (!firstSeen.has(slot.startEpoch)) {
-						firstSeen.set(slot.startEpoch, {
-							session_id: session.sessionId,
-							duration_minutes: (slot.endEpoch - slot.startEpoch) / 60,
-						});
+						firstSeen.set(slot.startEpoch, { session_id: session.sessionId });
 					} else if (firstSeen.get(slot.startEpoch).session_id !== session.sessionId) {
 						firstSeen.set(slot.startEpoch, {});
 					}
@@ -77,7 +74,6 @@ test("mapAvailabilityResponse dedupe is idempotent, unambiguous, and complete (p
 			for (const slot of result.slots) {
 				const expected = firstSeen.get(Date.parse(slot.slot_iso) / 1000);
 				assert.equal(slot.session_id, expected.session_id);
-				assert.equal(slot.duration_minutes, expected.duration_minutes);
 			}
 
 			// Shared starts name no session, so only the others can round-trip.

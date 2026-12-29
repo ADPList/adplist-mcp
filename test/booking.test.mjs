@@ -73,7 +73,6 @@ test("mapAvailabilityResponse flattens, sorts, formats, and truncates slots", ()
 	assert.equal(result.timezone, "Asia/Singapore");
 	assert.equal(result.slots[0].session_id, "first-session");
 	assert.equal(result.slots[0].slot_iso, "2023-11-14T22:13:20.000Z");
-	assert.equal(result.slots[0].duration_minutes, 30);
 	assert.match(result.slots[0].slot_local_display, /Nov/);
 	assert.match(result.slots[0].slot_local_display, /PST|PDT|GMT-8|GMT-08/);
 });
@@ -96,7 +95,7 @@ test("mapAvailabilityResponse dedupes identical start times across session types
 	const uniqueIsoTimes = new Set(result.slots.map((slot) => slot.slot_iso));
 	assert.equal(uniqueIsoTimes.size, 15);
 	// No single session type describes a shared time, so none is named.
-	assert.ok(result.slots.every((slot) => !("session_id" in slot) && !("duration_minutes" in slot)));
+	assert.ok(result.slots.every((slot) => !("session_id" in slot)));
 });
 
 test("mapAvailabilityResponse dedupes and truncates when deduped count exceeds MAX_SLOTS", () => {

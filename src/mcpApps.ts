@@ -271,7 +271,7 @@ function renderSlots(data) {
   let sent = false;
   function paint() {
     const dayButtons = days.map((day) => '<button class="day ' + (day === active ? 'active' : '') + '" data-day="' + day + '"><strong>' + h(localDayLabel(day)) + '</strong><span class="subtle">' + byDay[day].length + ' time' + (byDay[day].length === 1 ? '' : 's') + '</span></button>').join('');
-    const slotButtons = byDay[active].map((slot) => '<button class="slot' + (selected && selected.iso === slot.slot_iso ? ' selected' : '') + '" data-slot="' + h(slot.slot_iso) + '" data-mentor="' + h(slot.mentor_slug) + '" data-session="' + h(slot.session_id) + '"><div class="slot-time">' + h(localSlotTimeLabel(slot.slot_iso)) + '</div><div class="subtle">' + h(slot.duration_minutes ? slot.duration_minutes + ' min' : 'Several session types') + ' · ' + h(localSlotDisplay(slot)) + '</div></button>').join('');
+    const slotButtons = byDay[active].map((slot) => '<button class="slot' + (selected && selected.iso === slot.slot_iso ? ' selected' : '') + '" data-slot="' + h(slot.slot_iso) + '" data-mentor="' + h(slot.mentor_slug) + '" data-session="' + h(slot.session_id) + '"><div class="slot-time">' + h(localSlotTimeLabel(slot.slot_iso)) + '</div><div class="subtle">' + h((slot.session_id ? '' : 'Several session types · ') + localSlotDisplay(slot)) + '</div></button>').join('');
     const selectedOnActiveDay = selected && localDayKey(new Date(selected.iso)) === active;
     const confirmLabel = sent ? 'Sent to chat ✓' : selected ? 'Confirm ' + localSlotTimeLabel(selected.iso) + ' · ' + localSlotDisplay({ slot_iso: selected.iso }) : '';
     const confirmBar = selectedOnActiveDay ? '<div class="confirm-bar"><button class="cta secondary" id="confirm-slot"' + (sent ? ' disabled' : '') + '>' + h(confirmLabel) + '</button></div>' : '';
@@ -292,9 +292,13 @@ function localDayLabel(day) {
   const [year, month, date] = day.split('-').map(Number);
   return new Date(year, month - 1, date).toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' });
 }
+function isClearChoice(option, options) {
+  return Boolean(option.title) && !options.some((other) => other !== option && other.title === option.title && (!other.duration_minutes || !option.duration_minutes || other.duration_minutes === option.duration_minutes));
+}
 function renderSessionChoice(options) {
-  document.getElementById('subtitle').textContent = 'Nothing was booked. Reply in chat with the session type you want.';
-  document.getElementById('root').innerHTML = '<div class="grid">' + options.map((option) => '<article class="card session"><div><div class="name">' + h(option.title || 'Session type name unavailable') + '</div><div class="meta">' + h(option.duration_minutes ? option.duration_minutes + ' minutes' : 'Duration unavailable') + '</div></div></article>').join('') + '</div>';
+  const anyClear = options.some((option) => isClearChoice(option, options));
+  document.getElementById('subtitle').textContent = 'Nothing was booked. ' + (anyClear ? 'Reply in chat with the session type you want.' : 'These session types cannot be told apart here. Please book on adplist.org.');
+  document.getElementById('root').innerHTML = '<div class="grid">' + options.map((option) => '<article class="card session"><div><div class="name">' + h(option.title || 'Session type name unavailable') + '</div><div class="meta">' + h(option.duration_minutes ? option.duration_minutes + ' minutes' : 'Duration unavailable') + '</div>' + (anyClear && !isClearChoice(option, options) ? '<div class="meta">Cannot be identified here. Book this one on adplist.org.</div>' : '') + '</div></article>').join('') + '</div>';
   resize();
 }
 function renderSessions(data) {

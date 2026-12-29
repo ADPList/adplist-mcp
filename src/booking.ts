@@ -17,7 +17,6 @@ export type BookSessionInput = {
 
 type AvailabilitySlot = {
 	startEpoch?: number;
-	endEpoch?: number;
 };
 
 type AvailabilitySession = {
@@ -47,10 +46,8 @@ type CreateMeetingResponse = {
 
 export type AvailableSlot = {
 	mentor_slug: string;
-	// Both absent when several session types share the start time: no single
-	// type's ID or duration describes the slot.
+	// Absent when several session types share the start time.
 	session_id?: string;
-	duration_minutes?: number;
 	slot_iso: string;
 	slot_local_display: string;
 };
@@ -115,17 +112,10 @@ export function mapAvailabilityResponse(
 
 	const slots = dedupedSlots.slice(0, MAX_SLOTS).map(({ session, slot, shared }) => {
 		const startEpoch = Number(slot.startEpoch);
-		const endEpoch = isFiniteEpoch(slot.endEpoch)
-			? Number(slot.endEpoch)
-			: startEpoch + 30 * 60;
+		// No duration: the slot's end marks an availability cell, not the session's length.
 		return {
 			mentor_slug: mentorSlug,
-			...(shared
-				? {}
-				: {
-						session_id: session.sessionId!,
-						duration_minutes: Math.max(1, Math.round((endEpoch - startEpoch) / 60)),
-					}),
+			...(shared ? {} : { session_id: session.sessionId! }),
 			slot_iso: new Date(startEpoch * 1000).toISOString(),
 			slot_local_display: formatSlotLocalDisplay(
 				startEpoch,

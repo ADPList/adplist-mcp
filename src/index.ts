@@ -251,7 +251,7 @@ export class MyMCP extends McpAgent<Env, unknown, McpUserProps> {
 			"list_availability",
 			{
 				description:
-					"List a mentor's open ADPList booking slots over the next N days, by mentor slug. The days parameter defaults to 30 so that mentors with sparse near-term availability are not reported as unavailable. Returns at most 20 slots, each as a UTC timestamp plus a localized display string. A slot offered by a single session type includes its session_id; a slot shared by several session types has no session_id or duration.",
+					"List a mentor's open ADPList booking slots over the next N days, by mentor slug. The days parameter defaults to 30 so that mentors with sparse near-term availability are not reported as unavailable. Returns at most 20 slots, each as a UTC timestamp plus a localized display string. A slot offered by a single session type includes its session_id; a slot shared by several session types has no session_id. Session length is not included.",
 				_meta: appToolMeta(UI_RESOURCES.slotPicker),
 				annotations: {
 					title: "List mentor availability",

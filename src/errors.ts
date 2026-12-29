@@ -44,7 +44,7 @@ export function formatToolError(error: unknown): StructuredMcpError {
 			"SESSION_CHOICE_REQUIRED",
 			error.message,
 			false,
-			"Show the user these session types and ask which one to book, then call book_session again with its session_type_id. Never guess: an option with no title, or options with the same title and duration, cannot be identified here, so tell the user and suggest booking those on adplist.org.",
+			"Show the user these session types and ask which one to book, then call book_session again with its session_type_id. Never guess: an option with no title, or options with the same title whose durations match or are missing, cannot be identified here, so tell the user and suggest booking those on adplist.org.",
 			{ session_types: error.options },
 		);
 	}
