@@ -27,7 +27,7 @@ export type SessionTypeOption = {
 	duration_minutes?: number;
 };
 
-// Thrown before any booking is created, so the caller can choose and retry.
+// Thrown before any booking is created, so the user can choose a session type.
 export class SessionChoiceRequiredError extends Error {
 	readonly options: SessionTypeOption[];
 
@@ -44,10 +44,11 @@ export function formatToolError(error: unknown): StructuredMcpError {
 		return structuredError(
 			"SESSION_CHOICE_REQUIRED",
 			error.message,
-			!allTitled,
+			// Never retryable as is: if only one type is left by then, the same call would book it unchosen.
+			false,
 			allTitled
 				? "Ask the user which session type to book, then call book_session again with that option's session_type_id."
-				: "Some session type titles could not be loaded. Retry book_session without session_type_id to load them, and only book a type the user has chosen by title.",
+				: "Some session type titles could not be loaded. Tell the user, and call book_session again only with the session_type_id of a titled option the user has chosen. If they want one without a title, ask them to book it on adplist.org.",
 			{ session_types: error.options },
 		);
 	}

@@ -47,7 +47,7 @@ test("SESSION_CHOICE_REQUIRED returns the session types to choose from", async (
 	assert.deepEqual(error.details, { session_types: options });
 });
 
-test("SESSION_CHOICE_REQUIRED asks for a retry when a session type has no title", () => {
+test("SESSION_CHOICE_REQUIRED never suggests an unqualified retry when a session type has no title", () => {
 	const { error } = formatToolError(
 		new SessionChoiceRequiredError([
 			{ session_type_id: "a", title: "Career chat", duration_minutes: 30 },
@@ -55,8 +55,10 @@ test("SESSION_CHOICE_REQUIRED asks for a retry when a session type has no title"
 		]),
 	);
 	assert.equal(error.code, "SESSION_CHOICE_REQUIRED");
-	assert.equal(error.retryable, true);
+	assert.equal(error.retryable, false);
 	assert.match(error.user_action, /could not be loaded/);
+	assert.match(error.user_action, /only with the session_type_id/);
+	assert.doesNotMatch(error.user_action, /without session_type_id/);
 });
 
 test("RATE_LIMITED is retryable and preserves HTTP 429 detail", () => {
