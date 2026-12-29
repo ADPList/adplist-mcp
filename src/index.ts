@@ -32,7 +32,12 @@ import {
 } from "./mentor";
 import { toolResponse } from "./errors";
 import { enforceToolCallRateLimit } from "./rateLimit";
+import { handlePublicRequest } from "./public/mcp";
+import { trackToolCall, type TrackedTool } from "./toolCallEvent";
 import type { McpUserProps } from "./types";
+
+// Strict per-IP limiter for the public tier (binding PUBLIC_RATE_LIMIT_DO).
+export { PublicRateLimiter } from "./public/rateLimiterObject";
 
 export class MyMCP extends McpAgent<Env, unknown, McpUserProps> {
 	server = new McpServer(
@@ -54,6 +59,30 @@ export class MyMCP extends McpAgent<Env, unknown, McpUserProps> {
 		},
 	) {
 		return toolResponse(() => runWithToolRateLimit(this.env, this.props, run), app);
+	}
+
+	// Emits mcp_tool_call once the response is settled, so rate-limit and auth
+	// failures count as errors too. Headers come from extra.requestInfo.
+	private async trackedToolResponse<R>(
+		tool: TrackedTool,
+		extra: { requestInfo?: { headers?: unknown } } | undefined,
+		respond: () => Promise<R>,
+	): Promise<R> {
+		const startedAt = Date.now();
+		const result = await respond();
+		try {
+			trackToolCall(this.env, this.ctx, {
+				tool,
+				tier: "authenticated",
+				clientName: this.server.server.getClientVersion()?.name,
+				headers: extra?.requestInfo?.headers,
+				result,
+				startedAt,
+			});
+		} catch {
+			// Reading client metadata must never change the tool response.
+		}
+		return result;
 	}
 
 	private registerAppResource(name: string, uri: string, kind: AppViewKind, description: string) {
@@ -102,7 +131,7 @@ export class MyMCP extends McpAgent<Env, unknown, McpUserProps> {
 			"manage_my_context",
 			{
 				description:
-					"Read, update, or clear the user's stored career context on ADPList: role, focus area, goals, and the skills they want to develop. The context persists across sessions and improves mentor recommendations. With no arguments it returns what is currently stored. action 'merge' shallow-merges the updates object; action 'clear' removes everything. This is an explicit-only store, holding what the user has asked ADPList to remember.",
+					"Read, update, or clear the user's stored career context on ADPList: role, focus area, goals, and the skills they want to develop. The context persists across sessions. With no arguments it returns what is currently stored. action 'merge' shallow-merges the updates object; action 'clear' removes everything. This is an explicit-only store, holding what the user has asked ADPList to remember.",
 				annotations: {
 					title: "Manage ADPList context",
 					readOnlyHint: false,
@@ -178,14 +207,16 @@ export class MyMCP extends McpAgent<Env, unknown, McpUserProps> {
 						.optional(),
 				},
 			},
-			async (input) =>
-				this.toolResponse(() => searchMentors(this.env, this.props, input), {
-					resourceUri: UI_RESOURCES.mentorCards,
-					name: "adplist-mentor-cards",
-					title: "ADPList mentor cards",
-					description: "Interactive ADPList mentor results with profile photos.",
-					shouldRender: (result: SearchMentorsOutput) => result.mentors.length > 0,
-				}),
+			async (input, extra) =>
+				this.trackedToolResponse("search_mentors", extra, () =>
+					this.toolResponse(() => searchMentors(this.env, this.props, input), {
+						resourceUri: UI_RESOURCES.mentorCards,
+						name: "adplist-mentor-cards",
+						title: "ADPList mentor cards",
+						description: "Interactive ADPList mentor results with profile photos.",
+						shouldRender: (result: SearchMentorsOutput) => result.mentors.length > 0,
+					}),
+				),
 		);
 
 		this.server.registerTool(
@@ -210,7 +241,10 @@ export class MyMCP extends McpAgent<Env, unknown, McpUserProps> {
 						),
 				},
 			},
-			async (input) => this.toolResponse(() => getMentorProfile(this.env, input)),
+			async (input, extra) =>
+				this.trackedToolResponse("get_mentor_profile", extra, () =>
+					this.toolResponse(() => getMentorProfile(this.env, input)),
+				),
 		);
 
 		this.server.registerTool(
@@ -254,7 +288,7 @@ export class MyMCP extends McpAgent<Env, unknown, McpUserProps> {
 			"book_session",
 			{
 				description:
-					"Request an ADPList mentorship session with a mentor at a chosen slot. Booking notifies the mentor and holds time in their calendar; mentors are volunteers. Most ADPList sessions are requests awaiting the mentor's confirmation rather than instantly confirmed meetings, and the response reports which. Covers free mentorship sessions only. A note for the mentor is required and must be text the user has approved; the queryID from a prior search is optional and used for booking attribution.",
+					"Request an ADPList mentorship session with a mentor at a chosen slot. Booking notifies the mentor and holds time in their calendar; mentors are volunteers. Most ADPList sessions are requests awaiting the mentor's confirmation rather than instantly confirmed meetings, and the response reports which. Covers standard mentorship sessions only, not paid advanced ones; mentees need an ADPList Verified membership to book. A note for the mentor is required and must be text the user has approved; the queryID from a prior search is optional and used for booking attribution.",
 				_meta: appToolMeta(UI_RESOURCES.sessionCards),
 				annotations: {
 					title: "Book ADPList session",
@@ -647,6 +681,10 @@ export default {
 	async fetch(request: Request, env: Env, ctx: ExecutionContext) {
 		try {
 			const url = new URL(request.url);
+			// Public no-login tier (ADPLIST-4479): stateless, read-only, and
+			// deliberately outside OAuthProvider. Everything else falls through.
+			const publicResponse = await handlePublicRequest(request, env, ctx);
+			if (publicResponse) return publicResponse;
 			if (url.pathname === "/assets/claude-mcp.gif" && env.ASSETS) {
 				const response = await env.ASSETS.fetch(request);
 				if (response.status !== 404) return response;

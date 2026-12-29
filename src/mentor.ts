@@ -1,3 +1,5 @@
+import { normalizeImageUrl } from "./profile.ts";
+import { orReadTimeout, READ_TIMEOUT_MS } from "./readTimeout.ts";
 import type { McpUserProps } from "./types";
 
 // ── Types ────────────────────────────────────────────────────────────
@@ -95,16 +97,6 @@ function buildHeaders(props: McpUserProps | undefined): HeadersInit {
 function normalizeLimit(limit: number | undefined): number {
 	if (limit === undefined || !Number.isFinite(limit)) return DEFAULT_LIMIT;
 	return Math.min(MAX_LIMIT, Math.max(1, Math.trunc(limit)));
-}
-
-function normalizeImageUrl(value: unknown): string {
-	if (typeof value !== "string") return "";
-	const trimmed = value.trim();
-	if (!trimmed) return "";
-	if (trimmed.startsWith("https://")) return trimmed;
-	if (trimmed.startsWith("//")) return `https:${trimmed}`;
-	if (trimmed.startsWith("/")) return `https://adplist.org${trimmed}`;
-	return "";
 }
 
 // ── list_mentor_requests ──────────────────────────────────────────────
@@ -223,7 +215,12 @@ export async function listMentorRequests(
 	url.searchParams.set("limit", String(limit));
 	url.searchParams.set("full", "true");
 
-	const response = await fetch(url.toString(), { headers: buildHeaders(props) });
+	const signal = AbortSignal.timeout(READ_TIMEOUT_MS);
+	const response = await orReadTimeout(
+		signal,
+		"meetings-service list",
+		fetch(url.toString(), { headers: buildHeaders(props), signal }),
+	);
 
 	if (!response.ok) {
 		const body = await safeJson<{ error?: string }>(response);
@@ -232,7 +229,11 @@ export async function listMentorRequests(
 		);
 	}
 
-	const data = (await response.json()) as MeetingsListResponse;
+	const data = (await orReadTimeout(
+		signal,
+		"meetings-service list",
+		response.json(),
+	)) as MeetingsListResponse;
 	const meetings = data.meetings ?? [];
 
 	return {
@@ -363,7 +364,12 @@ export async function listMyMentees(
 	requireAuth(props, "list_my_mentees");
 
 	const url = new URL("/meetings/mentees", baseUrl);
-	const response = await fetch(url.toString(), { headers: buildHeaders(props) });
+	const signal = AbortSignal.timeout(READ_TIMEOUT_MS);
+	const response = await orReadTimeout(
+		signal,
+		"meetings-service mentees",
+		fetch(url.toString(), { headers: buildHeaders(props), signal }),
+	);
 
 	if (!response.ok) {
 		const body = await safeJson<{ error?: string }>(response);
@@ -372,7 +378,11 @@ export async function listMyMentees(
 		);
 	}
 
-	const data = (await response.json()) as MenteesListResponse;
+	const data = (await orReadTimeout(
+		signal,
+		"meetings-service mentees",
+		response.json(),
+	)) as MenteesListResponse;
 	return {
 		mentees: (data.mentees ?? []).map(mapMentee),
 	};
