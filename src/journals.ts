@@ -262,9 +262,16 @@ async function collectJournals(
 			);
 		}
 
-		totalPages = Math.max(1, normalizePositiveInteger(body?.totalPages, 1));
-		totalItems = normalizePositiveInteger(body?.totalItems, 0);
-		const pageItems = (body?.journals ?? [])
+		// An unreadable success (e.g. an HTML page) must not look like an empty history.
+		if (!body) {
+			throw new Error(
+				"meetings-service journals returned a success response without usable JSON",
+			);
+		}
+
+		totalPages = Math.max(1, normalizePositiveInteger(body.totalPages, 1));
+		totalItems = normalizePositiveInteger(body.totalItems, 0);
+		const pageItems = (body.journals ?? [])
 			.filter((journal) => isOnOrAfter(journal.createdOn, sinceMs))
 			.map((journal) => mapJournal(journal, Boolean(input.with_content)));
 		journals.push(...pageItems);
