@@ -1,4 +1,4 @@
-import { asRecord, labelsOf, textOf } from "../profile.ts";
+import { asRecord, labelsOf, textOf, truncate } from "../profile.ts";
 import { employerTokens, type SearchServiceMentor } from "../searchMentors.ts";
 import { currentEmployer } from "./company.ts";
 import type { PublicSource } from "./source.ts";
@@ -313,11 +313,6 @@ function countryDisplayName(iso: string): string {
 	} catch {
 		return "";
 	}
-}
-
-function truncate(value: string, max: number): string {
-	if (value.length <= max) return value;
-	return `${value.slice(0, max - 1).trimEnd()}…`;
 }
 
 const QUERY_STOP_WORDS = new Set([

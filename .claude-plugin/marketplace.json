@@ -5,12 +5,12 @@
 		"email": "support@adplist.org",
 		"url": "https://adplist.org"
 	},
-	"description": "1:1 mentorship and career coaching from ADPList, free to start, inside Claude.",
+	"description": "1:1 mentorship and career coaching from ADPList, inside Claude. Free to sign up and browse; booking needs an ADPList Verified membership.",
 	"plugins": [
 		{
 			"name": "adplist",
 			"source": "./plugins/adplist",
-			"description": "Find a mentor or career coach on ADPList, see when they're available, and book a 1:1 (free to start) — without leaving Claude.",
+			"description": "Find a mentor or career coach on ADPList, see when they're available, and book a 1:1 — without leaving Claude. Free to sign up and browse; booking needs an ADPList Verified membership.",
 			"category": "productivity",
 			"tags": [
 				"mentorship",

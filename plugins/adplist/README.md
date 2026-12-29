@@ -1,7 +1,7 @@
 # ADPList plugin for Claude Code
 
-1:1 mentorship and career coaching from ADPList, free to start, without
-leaving Claude.
+1:1 mentorship and career coaching from ADPList, without leaving Claude.
+Free to sign up and browse; booking needs an ADPList Verified membership.
 
 Tell Claude what you're working through — *"I'm a designer trying to break into
 product"* — and it searches ADPList for mentors who've actually done it, shows you who

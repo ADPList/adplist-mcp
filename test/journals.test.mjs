@@ -185,6 +185,37 @@ test("listJournals passes bearer token and returns graceful empty array", async 
 	}
 });
 
+// ADPLIST-4866: a page whose journals were all filtered out server-side comes
+// back empty while later pages still hold notes; keep paging to totalPages.
+test("listJournals keeps paging past an empty page", async () => {
+	const calls = [];
+	const originalFetch = globalThis.fetch;
+	globalThis.fetch = async (url, init) => {
+		calls.push({ url: String(url), init });
+		const page = new URL(String(url)).searchParams.get("page");
+		return Response.json({
+			journals: page === "1" ? [] : [journal({ journalId: "older" })],
+			totalPages: 2,
+			totalItems: 2,
+			currentPage: Number(page),
+		});
+	};
+	try {
+		const result = await listJournals(
+			{ MEETINGS_SERVICE_URL: "https://meetings.example" },
+			props,
+			{},
+		);
+		assert.equal(calls.length, 2);
+		assert.deepEqual(
+			result.journals.map((j) => j.journal_id),
+			["older"],
+		);
+	} finally {
+		globalThis.fetch = originalFetch;
+	}
+});
+
 test("listJournals paginates until since_iso yields enough matching journals", async () => {
 	const calls = [];
 	const originalFetch = globalThis.fetch;
