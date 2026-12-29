@@ -78,8 +78,9 @@ export type MySession = {
 	session_id: string;
 	mentor: SessionParty;
 	mentee: SessionParty;
-	scheduled_at_iso: string;
-	scheduled_at_local_display: string;
+	// Both absent when meetings-service returns no usable scheduledDate.
+	scheduled_at_iso?: string;
+	scheduled_at_local_display?: string;
 	duration_minutes: number;
 	status: "requested" | "confirmed" | "completed" | "cancelled" | "declined";
 	source: string;
@@ -182,13 +183,17 @@ export async function cancelSession(
 // to resolve the caller's role from mismatched user-id forms.
 export function mapInstanceToSession(instance: MeetingInstanceRecord): MySession {
 	const meetingId = instance.meetingId || "";
-	const scheduledEpoch = isFiniteNumber(instance.scheduledDate) ? instance.scheduledDate : 0;
+	const scheduledEpoch = instance.scheduledDate;
 	return {
 		session_id: meetingId,
 		mentor: toParty(instance.meeting?.mentor),
 		mentee: toParty(instance.meeting?.mentee),
-		scheduled_at_iso: new Date(scheduledEpoch * 1000).toISOString(),
-		scheduled_at_local_display: formatLocalDisplay(scheduledEpoch),
+		...(isFiniteNumber(scheduledEpoch)
+			? {
+					scheduled_at_iso: new Date(scheduledEpoch * 1000).toISOString(),
+					scheduled_at_local_display: formatLocalDisplay(scheduledEpoch),
+				}
+			: {}),
 		duration_minutes: normalizeDuration(instance.duration),
 		status: mapMeetingStatus(instance.status),
 		source: normalizeSource(instance.meeting?.metadata?.source),

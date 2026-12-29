@@ -47,10 +47,17 @@ test("rescheduled sessions stay confirmed and unknown states default to requeste
 	}
 });
 
-test("invalid session epochs and durations default safely while finite durations round and clamp", () => {
-	const result = mapInstanceToSession({ scheduledDate: Infinity, duration: "45" });
-	assert.equal(result.scheduled_at_iso, "1970-01-01T00:00:00.000Z");
-	assert.equal(result.duration_minutes, 30);
+test("sessions without a usable scheduledDate return no date instead of 1970", () => {
+	for (const instance of [{}, { scheduledDate: null }, { scheduledDate: Infinity }]) {
+		const result = mapInstanceToSession({ meetingId: "meeting-1", ...instance });
+		assert.equal(result.session_id, "meeting-1");
+		assert.equal("scheduled_at_iso" in result, false);
+		assert.equal("scheduled_at_local_display" in result, false);
+	}
+});
+
+test("invalid durations default safely while finite durations round and clamp", () => {
+	assert.equal(mapInstanceToSession({ duration: "45" }).duration_minutes, 30);
 	assert.equal(mapInstanceToSession({ duration: 15.5 }).duration_minutes, 16);
 	assert.equal(mapInstanceToSession({ duration: -1 }).duration_minutes, 1);
 });
