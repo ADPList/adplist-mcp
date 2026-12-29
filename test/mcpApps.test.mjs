@@ -70,6 +70,20 @@ function renderAppWithToolResult(kind, structuredContent, options = {}) {
 	return elements;
 }
 
+function renderSessionCard(sessionId, status) {
+	return renderAppWithToolResult("session-cards", {
+		sessions: [
+			{
+				session_id: sessionId,
+				status,
+				session_url: `https://adplist.org/meetings/${sessionId}`,
+				mentor: { name: "Ada Lovelace" },
+				mentee: { name: "Grace Hopper" },
+			},
+		],
+	});
+}
+
 test("MCP Apps resources are registered with the app MIME type", () => {
 	assert.equal(MCP_APP_MIME_TYPE, "text/html;profile=mcp-app");
 	assert.match(indexSource, /registerAppResource\(/);
@@ -267,17 +281,7 @@ test("mentor card CTA sends the display name to chat, not the slug", () => {
 });
 
 test("session card never prints the raw session URL as text", () => {
-	const { root } = renderAppWithToolResult("session-cards", {
-		sessions: [
-			{
-				session_id: "meeting-1",
-				status: "confirmed",
-				session_url: "https://adplist.org/meetings/meeting-1",
-				mentor: { name: "Ada Lovelace" },
-				mentee: { name: "Grace Hopper" },
-			},
-		],
-	});
+	const { root } = renderSessionCard("meeting-1", "confirmed");
 	assert.match(root.innerHTML, /data-url="https:\/\/adplist\.org\/meetings\/meeting-1"/);
 	assert.doesNotMatch(root.innerHTML, />https:\/\/adplist\.org/);
 	assert.match(root.innerHTML, /Open session/);
@@ -285,17 +289,7 @@ test("session card never prints the raw session URL as text", () => {
 
 test("session card relabels the link button to View request while awaiting confirmation", () => {
 	for (const status of ["requested", "pending", undefined]) {
-		const { root } = renderAppWithToolResult("session-cards", {
-			sessions: [
-				{
-					session_id: "meeting-2",
-					status,
-					session_url: "https://adplist.org/meetings/meeting-2",
-					mentor: { name: "Ada Lovelace" },
-					mentee: { name: "Grace Hopper" },
-				},
-			],
-		});
+		const { root } = renderSessionCard("meeting-2", status);
 		assert.match(root.innerHTML, /View request/);
 		assert.doesNotMatch(root.innerHTML, /Open session/);
 	}
@@ -303,17 +297,7 @@ test("session card relabels the link button to View request while awaiting confi
 
 test("session card uses View session for terminal statuses instead of Open session", () => {
 	for (const status of ["completed", "cancelled", "declined"]) {
-		const { root } = renderAppWithToolResult("session-cards", {
-			sessions: [
-				{
-					session_id: "meeting-5",
-					status,
-					session_url: "https://adplist.org/meetings/meeting-5",
-					mentor: { name: "Ada Lovelace" },
-					mentee: { name: "Grace Hopper" },
-				},
-			],
-		});
+		const { root } = renderSessionCard("meeting-5", status);
 		assert.match(root.innerHTML, /View session/);
 		assert.doesNotMatch(root.innerHTML, /Open session/);
 	}

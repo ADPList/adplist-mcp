@@ -4,7 +4,7 @@ description: Prepare for an upcoming ADPList mentorship session, or turn a past 
 
 # Prepare for a mentorship session
 
-A free hour with someone who has done the thing you're trying to do is worth preparing
+An hour with someone who has done the thing you're trying to do is worth preparing
 for. Your job is to make the user walk in with sharp questions and walk out with next
 steps they actually do.
 
