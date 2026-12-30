@@ -33,10 +33,13 @@ test("a paid slot needs explicit acceptance of its price and currency before boo
 	const booking = skill
 		.slice(skill.indexOf("## 4. Book it"), skill.indexOf("## 5."))
 		.replace(/\s+/g, " ");
+	assert.match(booking, /Look the slot up with `list_availability` before every booking/);
 	assert.match(booking, /State the exact price and currency, .*? before calling `book_session`/);
 	assert.match(booking, /Wait for the user to explicitly accept that price/);
 	assert.match(booking, /Approving the mentor, time, and note is not accepting the price/);
 	assert.match(booking, /If the price or the currency is unknown, stop\. Don't call `book_session`/);
+	// bookSession rejects a paid checkout after the POST, so a retry could book twice.
+	assert.match(booking, /`book_session` answers that paid sessions are out of scope, don't retry/);
 });
 
 test("book_session description matches the schema on which fields are required", () => {
