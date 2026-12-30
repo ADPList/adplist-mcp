@@ -2101,6 +2101,23 @@ test("a redirect from the visibility endpoint fails closed and never forwards th
 	for (const init of inits) assert.equal(init?.redirect, "manual");
 });
 
+// Object.keys() is empty for a Headers instance, so normalize before checking.
+function assertAnonymousHeaders(init) {
+	const headers = new Headers(init);
+	assert.equal(headers.has("x-api-key"), false, "anonymous request carries x-api-key");
+	assert.equal(headers.has("authorization"), false, "anonymous request carries authorization");
+}
+
+test("the anonymity check rejects either credential in a Headers instance or a plain object", () => {
+	for (const [name, value] of [["X-API-Key", "dummy"], ["Authorization", "Bearer dummy"]]) {
+		const carries = new RegExp(`anonymous request carries ${name.toLowerCase()}`);
+		assert.throws(() => assertAnonymousHeaders(new Headers({ [name]: value })), carries);
+		assert.throws(() => assertAnonymousHeaders({ [name]: value }), carries);
+	}
+	assert.doesNotThrow(() => assertAnonymousHeaders(new Headers({ Accept: "application/json" })));
+	assert.doesNotThrow(() => assertAnonymousHeaders({ Accept: "application/json" }));
+});
+
 // Live (preview) symptoms after 3d8b213: the flags-only internal record was used
 // as the display record, so profiles came back nameless and every company
 // check read an absent profile.organization.
@@ -2132,7 +2149,7 @@ test("get_mentor_profile takes display fields from the public profile, not the f
 	assert.equal(anonymous.length, 1);
 	assert.equal(internal[0].init.headers["x-api-key"], "test-internal-key");
 	// The key never goes to the anonymous read.
-	assert.ok(!Object.keys(anonymous[0].init.headers).some((name) => /api-key|authorization/i.test(name)));
+	assertAnonymousHeaders(anonymous[0].init.headers);
 	assert.equal(anonymous[0].init.redirect, "manual");
 });
 
