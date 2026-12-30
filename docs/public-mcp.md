@@ -234,9 +234,10 @@ Two events, emitted once per executed tool call (not for rate-limited calls):
 No raw query, IP, slug, or session id. Always logged as one JSON line
 (`{"event":…}`); also sent to the Amplitude HTTP API when the
 `AMPLITUDE_API_KEY` secret is set, via `ctx.waitUntil`, with
-`device_id: "ai-mcp-{source}"`. Amplitude failures are swallowed. Events are
-sent from the Worker, so Amplitude sees a Cloudflare egress IP, never the
-user's.
+`device_id: "ai-mcp-{source}"`. The post is dropped after 2 seconds.
+Failures never reach the caller; only the error name is logged
+(`analytics_post_failed`). Events are sent from the Worker, so Amplitude sees a
+Cloudflare egress IP, never the user's.
 
 Follow-up: Workers observability is enabled for this Worker. Check whether
 invocation logs record request headers such as `CF-Connecting-IP`; if they do,
