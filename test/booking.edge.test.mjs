@@ -103,7 +103,7 @@ test("explicit CONFIRMED status suffices even when autoAccepted is false", async
 	assert.equal((await bookSession(env, props, input)).status, "confirmed");
 });
 
-test("a paid checkout returns the meeting and payment link even when auto-accepted", async (t) => {
+test("a paid checkout is rejected even when auto-accepted", async (t) => {
 	const request = mockBooking(
 		t,
 		Response.json({
@@ -112,11 +112,7 @@ test("a paid checkout returns the meeting and payment link even when auto-accept
 			checkoutUrl: "https://checkout.example",
 		}),
 	);
-	const result = await bookSession(env, props, input);
-	assert.equal(result.status, "payment_required");
-	assert.equal(result.session_id, "paid");
-	assert.equal(result.session_url, "https://app.adplist.org/bookings/");
-	assert.equal(result.checkout_url, "https://checkout.example");
+	await assert.rejects(bookSession(env, props, input), /Paid sessions are out of scope/);
 	assert.equal(request.mock.callCount(), 2);
 });
 
