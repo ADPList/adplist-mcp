@@ -103,8 +103,8 @@ test("explicit CONFIRMED status suffices even when autoAccepted is false", async
 	assert.equal((await bookSession(env, props, input)).status, "confirmed");
 });
 
-test("a paid checkout cannot be reported as a confirmed free booking", async (t) => {
-	mockBooking(
+test("a paid checkout returns the payment link even when auto-accepted", async (t) => {
+	const request = mockBooking(
 		t,
 		Response.json({
 			meetingId: "paid",
@@ -112,7 +112,11 @@ test("a paid checkout cannot be reported as a confirmed free booking", async (t)
 			checkoutUrl: "https://checkout.example",
 		}),
 	);
-	await assert.rejects(bookSession(env, props, input), /Paid sessions are out of scope/);
+	const result = await bookSession(env, props, input);
+	assert.equal(result.status, "payment_required");
+	assert.equal(result.checkout_url, "https://checkout.example");
+	assert.equal(result.session_id, "paid");
+	assert.equal(request.mock.callCount(), 2);
 });
 
 test("a successful creation without meetingId is rejected even with confirmed status", async (t) => {
