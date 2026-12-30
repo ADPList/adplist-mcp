@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
 import { recordMcpConnectionSuccess, sendWelcomeEmailOnce } from "../src/welcomeEmail.ts";
 
@@ -163,7 +165,7 @@ test("sendWelcomeEmailOnce does not mark welcomed when SendGrid fails", async ()
 	assert.equal(env.rows.get("user-1").welcome_email_in_flight_at, null);
 });
 
-test("sendWelcomeEmailOnce keeps the claim if marking sent fails after SendGrid accepts", async () => {
+test("sendWelcomeEmailOnce keeps the claim if every mark-sent attempt fails after SendGrid accepts", async () => {
 	const env = createEnv({ failMarkSent: true });
 
 	const calls = await withFetch(async () => {
@@ -175,7 +177,7 @@ test("sendWelcomeEmailOnce keeps the claim if marking sent fails after SendGrid 
 		await sendWelcomeEmailOnce(env, {
 			userId: "user-1",
 			email: "ada@example.com",
-			nowSeconds: 2_000,
+			nowSeconds: 1_299,
 		});
 	});
 
@@ -198,7 +200,7 @@ test("sendWelcomeEmailOnce uses the D1 lease to avoid duplicate concurrent sends
 		await sendWelcomeEmailOnce(env, {
 			userId: "user-1",
 			email: "ada@example.com",
-			nowSeconds: 3_000,
+			nowSeconds: 1_000,
 		});
 	});
 
@@ -220,6 +222,124 @@ test("sendWelcomeEmailOnce skips when email or SendGrid config is missing", asyn
 	assert.equal(calls.length, 0);
 	assert.equal(env.rows.has("user-1"), false);
 });
+
+// The claim rules live in SQL, so these tests run the real statements on SQLite.
+const sendAt = (env, nowSeconds) =>
+	sendWelcomeEmailOnce(env, { userId: "user-1", email: "ada@example.com", nowSeconds });
+
+test("a fresh claim blocks a second send until it expires", async () => {
+	const env = createSqliteEnv({ inFlightAt: 1_000 });
+
+	const calls = await withFetch(() => sendAt(env, 1_299));
+
+	assert.equal(calls.length, 0);
+	assert.deepEqual(env.row(), { sentAt: null, inFlightAt: 1_000 });
+});
+
+test("an expired claim is retried by exactly one worker and never sent again", async () => {
+	const env = createSqliteEnv({ inFlightAt: 1_000 });
+
+	const calls = await withFetch(async () => {
+		await Promise.all([sendAt(env, 1_300), sendAt(env, 1_300)]);
+		await sendAt(env, 1_000_000);
+	});
+
+	assert.equal(calls.length, 1);
+	assert.equal(env.row().sentAt > 0, true);
+	assert.equal(env.row().inFlightAt, null);
+});
+
+test("a sent email is not repeated even if an expired claim is left on the row", async () => {
+	const env = createSqliteEnv({ sentAt: 950, inFlightAt: 940 });
+
+	const calls = await withFetch(() => sendAt(env, 1_000_000));
+
+	assert.equal(calls.length, 0);
+	assert.equal(env.row().sentAt, 950);
+});
+
+test("a transient mark-sent failure does not cause a repeat after the claim expires", async () => {
+	const env = createSqliteEnv({ markSentFailures: 2 });
+
+	const calls = await withFetch(async () => {
+		await sendAt(env, 1_000);
+		await sendAt(env, 1_000_000);
+	});
+
+	assert.equal(calls.length, 1);
+	assert.equal(env.row().sentAt > 0, true);
+});
+
+test("a stale worker's failure does not release a newer worker's claim", async () => {
+	const env = createSqliteEnv();
+	const originalFetch = globalThis.fetch;
+	globalThis.fetch = async () => {
+		env.setInFlightAt(1_300);
+		return { ok: false, status: 500 };
+	};
+	try {
+		await sendAt(env, 1_000);
+	} finally {
+		globalThis.fetch = originalFetch;
+	}
+
+	assert.deepEqual(env.row(), { sentAt: null, inFlightAt: 1_300 });
+});
+
+test("a hung SendGrid request times out and releases the claim", async (t) => {
+	const env = createSqliteEnv();
+	const deadlines = [];
+	t.mock.method(AbortSignal, "timeout", (ms) => {
+		deadlines.push(ms);
+		return AbortSignal.abort(new DOMException("timed out", "TimeoutError"));
+	});
+	t.mock.method(globalThis, "fetch", async (_url, init) => {
+		init.signal?.throwIfAborted();
+		return { ok: true, status: 202 };
+	});
+
+	await sendAt(env, 1_000);
+
+	assert.deepEqual(deadlines, [10_000]);
+	assert.deepEqual(env.row(), { sentAt: null, inFlightAt: null });
+});
+
+function createSqliteEnv({ sentAt = null, inFlightAt = null, markSentFailures = 0 } = {}) {
+	const db = new DatabaseSync(":memory:");
+	db.exec(
+		readFileSync(
+			new URL("../migrations/0002_user_mcp_welcome_email.sql", import.meta.url),
+			"utf8",
+		),
+	);
+	db.prepare("INSERT INTO user_mcp_welcome VALUES (?, ?, ?)").run("user-1", sentAt, inFlightAt);
+	return {
+		SENDGRID_API_KEY: "sendgrid-key",
+		row: () => ({
+			...db
+				.prepare(
+					`SELECT welcome_email_sent_at AS sentAt, welcome_email_in_flight_at AS inFlightAt
+					 FROM user_mcp_welcome WHERE user_id = 'user-1'`,
+				)
+				.get(),
+		}),
+		setInFlightAt: (value) =>
+			db.prepare("UPDATE user_mcp_welcome SET welcome_email_in_flight_at = ?").run(value),
+		PROFILE_DB: {
+			prepare: (sql) => ({
+				bind: (...values) => ({
+					first: async () => db.prepare(sql).get(...values) ?? null,
+					run: async () => {
+						if (/SET welcome_email_sent_at = \?/.test(sql) && markSentFailures-- > 0) {
+							throw new Error("mark sent failed");
+						}
+						return { meta: { changes: Number(db.prepare(sql).run(...values).changes) } };
+					},
+				}),
+			}),
+		},
+	};
+}
 
 function createEnv(options = {}) {
 	const rows = new Map();
@@ -296,12 +416,13 @@ class Statement {
 			return { meta: { changes: 1 } };
 		}
 		if (/SET welcome_email_in_flight_at = \?/.test(this.sql)) {
-			const [nowSeconds, userId] = this.values;
+			const [nowSeconds, userId, expiredAt] = this.values;
 			const row = this.rows.get(userId);
 			if (
 				row &&
 				row.welcome_email_sent_at === null &&
-				row.welcome_email_in_flight_at === null
+				(row.welcome_email_in_flight_at === null ||
+					row.welcome_email_in_flight_at <= expiredAt)
 			) {
 				row.welcome_email_in_flight_at = nowSeconds;
 				return { meta: { changes: 1 } };
@@ -320,9 +441,13 @@ class Statement {
 			return { meta: { changes: 0 } };
 		}
 		if (/SET welcome_email_in_flight_at = NULL/.test(this.sql)) {
-			const [userId] = this.values;
+			const [userId, claimedAt] = this.values;
 			const row = this.rows.get(userId);
-			if (row && row.welcome_email_sent_at === null) {
+			if (
+				row &&
+				row.welcome_email_sent_at === null &&
+				row.welcome_email_in_flight_at === claimedAt
+			) {
 				row.welcome_email_in_flight_at = null;
 				return { meta: { changes: 1 } };
 			}
