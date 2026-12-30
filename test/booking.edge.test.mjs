@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { bookSession, buildAvailabilityUrl, mapAvailabilityResponse } from "../src/booking.ts";
+import { formatToolError } from "../src/errors.ts";
 
 const env = { MEETINGS_SERVICE_URL: "https://meetings.example" };
 const props = { cognitoAccessToken: "oid" };
@@ -103,7 +104,7 @@ test("explicit CONFIRMED status suffices even when autoAccepted is false", async
 	assert.equal((await bookSession(env, props, input)).status, "confirmed");
 });
 
-test("a paid checkout returns the payment link even when auto-accepted", async (t) => {
+test("a paid checkout is rejected without retry even when auto-accepted", async (t) => {
 	const request = mockBooking(
 		t,
 		Response.json({
@@ -112,10 +113,13 @@ test("a paid checkout returns the payment link even when auto-accepted", async (
 			checkoutUrl: "https://checkout.example",
 		}),
 	);
-	const result = await bookSession(env, props, input);
-	assert.equal(result.status, "payment_required");
-	assert.equal(result.checkout_url, "https://checkout.example");
-	assert.equal(result.session_id, "paid");
+	await assert.rejects(bookSession(env, props, input), (cause) => {
+		const { error } = formatToolError(cause);
+		assert.match(error.message, /Paid sessions are out of scope/);
+		assert.equal(error.retryable, false);
+		assert.match(error.user_action, /https:\/\/adplist\.org.*Do not retry/);
+		return true;
+	});
 	assert.equal(request.mock.callCount(), 2);
 });
 

@@ -79,8 +79,8 @@ paid:
 - If the price or the currency is unknown, stop. Don't call `book_session`; tell the
   user what's missing and point them to the mentor's page on https://adplist.org.
 - Payment can't be completed here, so say that when you ask about the price. If
-  `book_session` returns `checkout_url`, share that link so the user can pay. Don't
-  retry the booking or say it's confirmed while payment is pending.
+  `book_session` rejects a paid session, direct the user to the mentor's page on
+  https://adplist.org. Don't retry the booking or say it's confirmed.
 
 Never book a session, cancel one, or change a time without the user explicitly choosing
 it first. `cancel_session` is theirs to ask for, not yours to suggest. ADPList has no
