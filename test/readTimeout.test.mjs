@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { bookSession, listAvailability } from "../src/booking.ts";
-import { formatToolError } from "../src/errors.ts";
+import { formatToolError, toolResponse } from "../src/errors.ts";
 import { listJournals, readJournal, searchJournalLearnings } from "../src/journals.ts";
 import {
 	listMentorRequests,
@@ -151,9 +151,56 @@ test("journals.ts: all pages of a listing share one 30 second deadline", async (
 	}
 });
 
-test("write calls still carry no timeout signal", async (t) => {
+const cancel = () => cancelSession(env, props, { session_id: "s1", user_confirmed: true });
+
+test("cancelSession: a hung call or stalled 200 or 504 body reports an unknown outcome without retrying", async (t) => {
+	const budgets = shortenTimeouts(t);
+	for (const reply of [
+		(signal) => noResponse(signal),
+		async (signal) => stalledBody(200, signal),
+		async (signal) => stalledBody(504, signal),
+	]) {
+		const request = t.mock.method(globalThis, "fetch", (_url, init) => {
+			assert.ok(init.signal instanceof AbortSignal, "cancellation has a timeout signal");
+			return reply(init.signal);
+		});
+		const response = await toolResponse(cancel);
+		assert.equal(response.isError, undefined);
+		const result = response.structuredContent;
+		assert.equal(result.cancelled, null);
+		assert.equal(result.outcome, "unknown");
+		assert.match(result.message, /outcome is unknown/);
+		assert.match(result.message, /Check your ADPList sessions/);
+		assert.equal("cancelled_at_iso" in result, false);
+		assert.equal("rejection_reason" in result, false);
+		assert.equal(request.mock.callCount(), 1);
+		request.mock.restore();
+	}
+	assert.deepEqual(budgets, [25_000, 25_000, 25_000]);
+});
+
+test("cancelSession: a refusal with a stalled body is still a refusal", async (t) => {
+	shortenTimeouts(t);
+	const request = t.mock.method(globalThis, "fetch", async (_url, init) =>
+		stalledBody(400, init.signal),
+	);
+	assert.deepEqual(await cancel(), {
+		cancelled: false,
+		rejection_reason: "meetings-service cancellation returned HTTP 400",
+	});
+	assert.equal(request.mock.callCount(), 1);
+});
+
+test("cancelSession: a network failure before the timeout is not reported as a timeout", async (t) => {
+	const request = t.mock.method(globalThis, "fetch", async () => {
+		throw new TypeError("fetch failed");
+	});
+	await assert.rejects(cancel, /fetch failed/);
+	assert.equal(request.mock.callCount(), 1);
+});
+
+test("mentor write calls still carry no timeout signal", async (t) => {
 	const request = t.mock.method(globalThis, "fetch", async () => Response.json({}));
-	await cancelSession(env, props, { session_id: "s1", user_confirmed: true });
 	await respondToMentorRequest(env, props, {
 		session_id: "s1",
 		action: "accept",
@@ -164,7 +211,7 @@ test("write calls still carry no timeout signal", async (t) => {
 		new_slot_iso: "2026-07-01T10:00:00Z",
 		user_confirmed: true,
 	});
-	assert.equal(request.mock.callCount(), 3);
+	assert.equal(request.mock.callCount(), 2);
 	for (const call of request.mock.calls) assert.equal(call.arguments[1].signal, undefined);
 });
 

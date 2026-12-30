@@ -95,14 +95,17 @@ export type ListMySessionsOutput = {
 	limit: number;
 };
 
-export type CancelSessionOutput = {
-	cancelled: boolean;
-	cancelled_at_iso?: string;
-	rejection_reason?: string;
-};
+// `cancelled: null` means the request timed out, so the outcome is unknown.
+export type CancelSessionOutput =
+	| { cancelled: true; cancelled_at_iso: string }
+	| { cancelled: false; rejection_reason: string }
+	| { cancelled: null; outcome: "unknown"; message: string };
 
 const DEFAULT_SESSION_LIMIT = 20;
 const MAX_SESSION_LIMIT = 50;
+// Longer than the 20 seconds meetings-service allows a cancellation, so a slow
+// one can still report its real outcome.
+const CANCEL_TIMEOUT_MS = 25_000;
 
 export function normalizeSessionScope(
 	scope: ListMySessionsInput["scope"],
@@ -153,12 +156,24 @@ export async function cancelSession(
 	const sessionId = input.session_id.trim();
 	if (!sessionId) throw new Error("session_id is required");
 
-	const response = await fetch(buildCancelSessionUrl(baseUrl, sessionId), {
-		method: "POST",
-		headers: { ...buildHeaders(props), "Content-Type": "application/json" },
-		body: JSON.stringify({ message: input.reason?.trim() || undefined }),
-	});
+	const signal = AbortSignal.timeout(CANCEL_TIMEOUT_MS);
+	let response: Response;
+	try {
+		response = await fetch(buildCancelSessionUrl(baseUrl, sessionId), {
+			method: "POST",
+			headers: { ...buildHeaders(props), "Content-Type": "application/json" },
+			body: JSON.stringify({ message: input.reason?.trim() || undefined }),
+			signal,
+		});
+	} catch (error) {
+		if (signal.aborted) return unknownCancellation();
+		throw error;
+	}
 	const body = await safeJson<CancelMeetingResponse>(response);
+	// Timed out reading the body: only a 4xx status still proves a refusal.
+	if (!body && signal.aborted && (response.ok || response.status >= 500)) {
+		return unknownCancellation();
+	}
 
 	if (!response.ok) {
 		return {
@@ -175,6 +190,17 @@ export async function cancelSession(
 		cancelled_at_iso: new Date(
 			(body?.meeting?.updatedAt ?? Math.floor(Date.now() / 1000)) * 1000,
 		).toISOString(),
+	};
+}
+
+// Never retried and never a ReadTimeoutError, whose guidance is to retry: the
+// cancellation may already have gone through.
+function unknownCancellation(): CancelSessionOutput {
+	return {
+		cancelled: null,
+		outcome: "unknown",
+		message:
+			"The cancellation request timed out, so the outcome is unknown: the session may or may not be cancelled. Check your ADPList sessions to see its current status before trying again.",
 	};
 }
 

@@ -4,6 +4,7 @@ import type { PublicSource } from "./source.ts";
 // Public-tier reporting (ADPLIST-4479). Aggregate only: no raw query, IP,
 // slug, or session id is ever put in an event.
 const AMPLITUDE_ENDPOINT = "https://api2.amplitude.com/2/httpapi";
+const ANALYTICS_TIMEOUT_MS = 2_000;
 
 export type PublicAnalyticsEvent =
 	| {
@@ -36,7 +37,8 @@ export function emitPublicEvent(
 }
 
 // Logs `logged` as one JSON line, then posts the event to Amplitude when a key
-// and waitUntil are available. Never throws and never awaits the network.
+// and waitUntil are available. Never throws and never awaits the network; the
+// background post is aborted after ANALYTICS_TIMEOUT_MS.
 export function emitAggregateEvent(
 	env: Env,
 	ctx: WaitUntil | undefined,
@@ -69,12 +71,29 @@ export function emitAggregateEvent(
 						},
 					],
 				}),
-			}).then(
-				() => undefined,
-				() => undefined,
-			),
+				signal: AbortSignal.timeout(ANALYTICS_TIMEOUT_MS),
+			})
+				.then((response) => {
+					if (!response.ok) throw Object.assign(new Error(), { name: "HttpError" });
+				})
+				.catch(logAnalyticsFailure),
+		);
+	} catch (error) {
+		// waitUntil or fetch construction failing must not surface to the caller.
+		logAnalyticsFailure(error);
+	}
+}
+
+// Name only: an error message can carry the URL or other request details.
+function logAnalyticsFailure(error: unknown): void {
+	try {
+		console.warn(
+			JSON.stringify({
+				event: "analytics_post_failed",
+				error: error instanceof Error ? error.name : "UnknownError",
+			}),
 		);
 	} catch {
-		// waitUntil or fetch construction failing must not surface to the caller.
+		// Logging must never affect the response.
 	}
 }
