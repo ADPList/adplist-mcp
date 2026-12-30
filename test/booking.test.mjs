@@ -20,6 +20,25 @@ test("M3 registers list_availability and book_session MCP tools with a confirmat
 	assert.match(indexSource, /queryID from a prior search is optional/i);
 });
 
+test("a paid slot needs explicit acceptance of its price and currency before book_session", () => {
+	// Approving the mentor, time, and note must never stand in for accepting an extra charge.
+	const book = indexSource.slice(indexSource.indexOf('"book_session"'));
+	const confirmation = book.slice(book.indexOf("user_confirmed: z"), book.indexOf("note: z"));
+	assert.match(confirmation, /for a paid slot, has explicitly accepted its exact price and currency/);
+
+	const skill = readFileSync(
+		new URL("../plugins/adplist/skills/find-a-mentor/SKILL.md", import.meta.url),
+		"utf8",
+	);
+	const booking = skill
+		.slice(skill.indexOf("## 4. Book it"), skill.indexOf("## 5."))
+		.replace(/\s+/g, " ");
+	assert.match(booking, /State the exact price and currency, .*? before calling `book_session`/);
+	assert.match(booking, /Wait for the user to explicitly accept that price/);
+	assert.match(booking, /Approving the mentor, time, and note is not accepting the price/);
+	assert.match(booking, /If the price or the currency is unknown, stop\. Don't call `book_session`/);
+});
+
 test("book_session description matches the schema on which fields are required", () => {
 	// Regression guard: the description once advertised the note as optional while the
 	// schema required a non-empty string, so a model that omitted it had the booking

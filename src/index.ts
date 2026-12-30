@@ -311,7 +311,7 @@ export class MyMCP extends McpAgent<Env, unknown, McpUserProps> {
 					user_confirmed: z
 						.literal(true)
 						.describe(
-							"Set to true only after the user has confirmed the exact mentor, date, time, and note. Booking holds time in a volunteer mentor's calendar.",
+							"Set to true only after the user has confirmed the exact mentor, date, time, and note, and, for a paid slot, has explicitly accepted its exact price and currency. Booking holds time in a volunteer mentor's calendar.",
 						),
 					note: z
 						.string()
