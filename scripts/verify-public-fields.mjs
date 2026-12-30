@@ -36,7 +36,8 @@
  *   node scripts/verify-public-fields.mjs [--endpoint URL] [--count 50] [--delay-ms 2100]
  *
  * The public tier allows 30 tools/call per minute per IP; the default delay
- * stays under it. Exit code 1 if any field fails, 2 if too few mentors.
+ * stays under it. Exit code 1 if any field fails or --count is not a
+ * positive integer, 2 if too few mentors.
  */
 import { pathToFileURL } from "node:url";
 
@@ -94,6 +95,10 @@ function parseArgs(argv) {
 		else if (key === "--delay-ms") args.delayMs = Number(value);
 		else continue;
 		if (inline === undefined) i += 1;
+	}
+	// NaN or 0 would select no mentors and pass the minimum-count check in main().
+	if (!Number.isSafeInteger(args.count) || args.count < 1) {
+		throw new Error("--count must be a positive integer");
 	}
 	return args;
 }
