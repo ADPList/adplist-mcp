@@ -55,7 +55,8 @@ export type ListAvailabilityOutput = {
 };
 
 export type BookSessionOutput = {
-	status: "requested" | "confirmed";
+	status: "requested" | "confirmed" | "payment_required";
+	checkout_url?: string;
 	session_id: string;
 	session_url: string;
 	expected_confirmation_time: string;
@@ -167,7 +168,15 @@ export async function bookSession(
 	const created = (await createResponse.json()) as CreateMeetingResponse;
 	if (!created.meetingId)
 		throw new Error("meetings-service booking response did not include meetingId");
-	if (created.checkoutUrl) throw new Error("Paid sessions are out of scope for ADPList MCP v1");
+	if (created.checkoutUrl) {
+		return {
+			status: "payment_required",
+			session_id: created.meetingId,
+			session_url: buildSessionUrl(),
+			checkout_url: created.checkoutUrl,
+			expected_confirmation_time: "Complete checkout before the session can be confirmed.",
+		};
+	}
 
 	const status =
 		created.autoAccepted || created.status === "CONFIRMED" ? "confirmed" : "requested";

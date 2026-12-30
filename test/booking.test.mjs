@@ -39,7 +39,7 @@ test("a paid slot needs explicit acceptance of its price and currency before boo
 	assert.match(booking, /Approving the mentor, time, and note is not accepting the price/);
 	assert.match(booking, /If the price or the currency is unknown, stop\. Don't call `book_session`/);
 	assert.match(booking, /`book_session` rejects a paid session, .*?https:\/\/adplist\.org/);
-	assert.doesNotMatch(booking, /checkout_url/);
+	assert.match(booking, /returns `checkout_url`, share that link/);
 	assert.match(booking, /Don't retry the booking or say it's confirmed/);
 });
 
