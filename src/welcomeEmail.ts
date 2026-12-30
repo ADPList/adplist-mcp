@@ -2,6 +2,12 @@ const SENDGRID_MAIL_SEND_URL = "https://api.sendgrid.com/v3/mail/send";
 const DEFAULT_FROM_EMAIL = "felix@adplist.org";
 const DEFAULT_FROM_NAME = "Felix Lee";
 const DEFAULT_SUBJECT = "You just connected ADPList to Claude 🎉";
+const SENDGRID_TIMEOUT_MS = 10_000;
+// A claim older than this belongs to a worker that died mid-send. Keep it well
+// above the profile and SendGrid timeouts so a live worker never loses its claim.
+const WELCOME_EMAIL_CLAIM_TTL_SECONDS = 5 * 60;
+const MARK_SENT_ATTEMPTS = 3;
+const MARK_SENT_RETRY_DELAY_MS = 100;
 
 type WelcomeEmailInput = {
 	userId: string;
@@ -76,7 +82,11 @@ export async function sendWelcomeEmailOnce(env: Env, input: WelcomeEmailInput): 
 				gifUrl: welcomeEmailGifUrl(env, input.origin),
 			});
 		} catch (error) {
-			await releaseWelcomeEmailClaim(env, input.userId);
+			// Without a response (timeout, dropped connection) SendGrid may still have
+			// accepted the email, so hold the claim until it expires.
+			if (error instanceof SendGridRejectedError) {
+				await releaseWelcomeEmailClaim(env, input.userId, nowSeconds);
+			}
 			console.warn(
 				JSON.stringify({ event: "welcome_email_send_failed", error: String(error) }),
 			);
@@ -117,9 +127,9 @@ async function claimWelcomeEmailSend(
 		 SET welcome_email_in_flight_at = ?
 		 WHERE user_id = ?
 		   AND welcome_email_sent_at IS NULL
-		   AND welcome_email_in_flight_at IS NULL`,
+		   AND (welcome_email_in_flight_at IS NULL OR welcome_email_in_flight_at <= ?)`,
 	)
-		.bind(nowSeconds, userId)
+		.bind(nowSeconds, userId, nowSeconds - WELCOME_EMAIL_CLAIM_TTL_SECONDS)
 		.run();
 
 	return (result.meta.changes ?? 0) > 0;
@@ -177,6 +187,8 @@ function asRecord(value: unknown): Record<string, unknown> {
 		: {};
 }
 
+class SendGridRejectedError extends Error {}
+
 async function triggerSendGridWelcomeEmail(
 	env: Env,
 	input: SendGridWelcomeEmailInput,
@@ -197,9 +209,10 @@ async function triggerSendGridWelcomeEmail(
 				{ type: "text/html", value: welcomeEmailHtml(input.firstName, input.gifUrl) },
 			],
 		}),
+		signal: AbortSignal.timeout(SENDGRID_TIMEOUT_MS),
 	});
 	if (!response.ok) {
-		throw new Error(`SendGrid welcome email failed: HTTP ${response.status}`);
+		throw new SendGridRejectedError(`SendGrid welcome email failed: HTTP ${response.status}`);
 	}
 }
 
@@ -280,22 +293,39 @@ function escapeHtml(value: string): string {
 		.replace(/"/g, "&quot;");
 }
 
+// The email is already out, so a lost write here would let the expired claim send
+// it again. Not guarded by claim: any accepted send must stop further sends.
 async function markWelcomeEmailSent(env: Env, userId: string, sentAt: number): Promise<void> {
-	await env.PROFILE_DB.prepare(
-		`UPDATE user_mcp_welcome
-		 SET welcome_email_sent_at = ?, welcome_email_in_flight_at = NULL
-		 WHERE user_id = ?`,
-	)
-		.bind(sentAt, userId)
-		.run();
+	for (let attempt = 1; ; attempt++) {
+		try {
+			await env.PROFILE_DB.prepare(
+				`UPDATE user_mcp_welcome
+				 SET welcome_email_sent_at = ?, welcome_email_in_flight_at = NULL
+				 WHERE user_id = ?`,
+			)
+				.bind(sentAt, userId)
+				.run();
+			return;
+		} catch (error) {
+			if (attempt >= MARK_SENT_ATTEMPTS) throw error;
+			await new Promise((resolve) => setTimeout(resolve, MARK_SENT_RETRY_DELAY_MS));
+		}
+	}
 }
 
-async function releaseWelcomeEmailClaim(env: Env, userId: string): Promise<void> {
+// Only releases the caller's own claim, not one a later worker took after expiry.
+async function releaseWelcomeEmailClaim(
+	env: Env,
+	userId: string,
+	claimedAt: number,
+): Promise<void> {
 	await env.PROFILE_DB.prepare(
 		`UPDATE user_mcp_welcome
 		 SET welcome_email_in_flight_at = NULL
-		 WHERE user_id = ? AND welcome_email_sent_at IS NULL`,
+		 WHERE user_id = ?
+		   AND welcome_email_sent_at IS NULL
+		   AND welcome_email_in_flight_at = ?`,
 	)
-		.bind(userId)
+		.bind(userId, claimedAt)
 		.run();
 }
