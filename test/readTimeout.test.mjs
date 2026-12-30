@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { bookSession, listAvailability } from "../src/booking.ts";
 import { formatToolError } from "../src/errors.ts";
 import { listJournals, readJournal, searchJournalLearnings } from "../src/journals.ts";
 import {
@@ -18,6 +19,7 @@ const env = {
 const props = { userId: "u1", email: null, scopes: [], cognitoAccessToken: "token" };
 
 const reads = [
+	["booking.ts listAvailability", () => listAvailability(env, props, { mentor_slug: "sarah" })],
 	["journals.ts listJournals", () => listJournals(env, props)],
 	["journals.ts searchJournalLearnings", () => searchJournalLearnings(env, props)],
 	["journals.ts readJournal", () => readJournal(env, props, { journal_id: "j1" })],
@@ -164,4 +166,30 @@ test("write calls still carry no timeout signal", async (t) => {
 	});
 	assert.equal(request.mock.callCount(), 3);
 	for (const call of request.mock.calls) assert.equal(call.arguments[1].signal, undefined);
+});
+
+test("booking.ts: only the availability read before a booking has a time limit", async (t) => {
+	const slotIso = "2026-07-01T10:00:00.000Z";
+	const request = t.mock.method(globalThis, "fetch", async (_url, init) =>
+		init.method === "POST"
+			? Response.json({ meetingId: "m1" })
+			: Response.json({
+					sessions: [
+						{ sessionId: "s1", slots: [{ startEpoch: Date.parse(slotIso) / 1000 }] },
+					],
+				}),
+	);
+
+	const booked = await bookSession(env, props, {
+		mentor_slug: "sarah",
+		slot_iso: slotIso,
+		user_confirmed: true,
+		note: "Career advice",
+	});
+
+	assert.equal(booked.session_id, "m1");
+	const [read, create] = request.mock.calls.map((call) => call.arguments[1]);
+	assert.ok(read.signal instanceof AbortSignal);
+	assert.equal(create.method, "POST");
+	assert.equal(create.signal, undefined);
 });
