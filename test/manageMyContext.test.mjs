@@ -26,10 +26,11 @@ test("D1 profile schema is bound and migrated", () => {
 	assert.match(wranglerSource, /"binding":\s*"PROFILE_DB"/);
 	assert.match(wranglerSource, /"database_name":\s*"adplist-mcp-profile"/);
 	assert.match(migrationSource, /CREATE TABLE IF NOT EXISTS user_mcp_profile/);
-	assert.match(migrationSource, /user_id TEXT PRIMARY KEY/);
+	assert.match(migrationSource, /user_id TEXT PRIMARY KEY NOT NULL/);
 	assert.match(migrationSource, /profile_json TEXT NOT NULL/);
 	assert.match(migrationSource, /updated_at INTEGER NOT NULL/);
 	assert.match(welcomeEmailMigrationSource, /CREATE TABLE IF NOT EXISTS user_mcp_welcome/);
+	assert.match(welcomeEmailMigrationSource, /user_id TEXT PRIMARY KEY NOT NULL/);
 	assert.match(welcomeEmailMigrationSource, /welcome_email_sent_at INTEGER/);
 });
 
