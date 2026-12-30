@@ -101,6 +101,22 @@ function jsonResponse(body, status = 200) {
 	});
 }
 
+function assertAnonymous(calls) {
+	assert.ok(calls.every((c) => !new Headers(c.init?.headers).has("authorization")));
+}
+
+test("assertAnonymous rejects a bearer token in any header representation", () => {
+	const anonymous = { init: { headers: { Accept: "application/json" } } };
+	assertAnonymous([anonymous, { init: undefined }]);
+	for (const headers of [
+		{ Authorization: "Bearer token" },
+		{ authorization: "Bearer token" },
+		new Headers({ Authorization: "Bearer token" }),
+	]) {
+		assert.throws(() => assertAnonymous([anonymous, { init: { headers } }]), assert.AssertionError);
+	}
+});
+
 test("getMentorProfile maps the full public profile with stats and review snippets", async () => {
 	const originalFetch = globalThis.fetch;
 	const calls = [];
@@ -136,7 +152,7 @@ test("getMentorProfile maps the full public profile with stats and review snippe
 		assert.match(result.recent_reviews[0].date_iso, /^\d{4}-\d{2}-\d{2}T/);
 		assert.equal(result.profile_url, "https://adplist.org/mentors/felix-lee");
 		// public-by-construction: no Authorization header on any call
-		assert.ok(calls.every((c) => !(c.init?.headers || {}).Authorization));
+		assertAnonymous(calls);
 	} finally {
 		globalThis.fetch = originalFetch;
 	}
