@@ -1,3 +1,4 @@
+import { orReadTimeout, READ_TIMEOUT_MS } from "./readTimeout.ts";
 import { buildSessionUrl } from "./sessionUrl.ts";
 import type { McpUserProps } from "./types";
 
@@ -217,15 +218,25 @@ async function fetchAvailability(
 	const baseUrl = env.MEETINGS_SERVICE_URL;
 	if (!baseUrl) throw new Error("MEETINGS_SERVICE_URL is not configured");
 
-	const response = await fetch(buildAvailabilityUrl(baseUrl, input.mentor_slug, input.days), {
-		headers: buildHeaders(props),
-	});
+	const signal = AbortSignal.timeout(READ_TIMEOUT_MS);
+	const response = await orReadTimeout(
+		signal,
+		"meetings-service availability",
+		fetch(buildAvailabilityUrl(baseUrl, input.mentor_slug, input.days), {
+			headers: buildHeaders(props),
+			signal,
+		}),
+	);
 
 	if (!response.ok) {
 		throw new Error(`meetings-service availability returned HTTP ${response.status}`);
 	}
 
-	return (await response.json()) as AvailabilityResponse;
+	return (await orReadTimeout(
+		signal,
+		"meetings-service availability",
+		response.json(),
+	)) as AvailabilityResponse;
 }
 
 function buildHeaders(props: McpUserProps | undefined): HeadersInit {
