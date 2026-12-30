@@ -82,7 +82,11 @@ export async function sendWelcomeEmailOnce(env: Env, input: WelcomeEmailInput): 
 				gifUrl: welcomeEmailGifUrl(env, input.origin),
 			});
 		} catch (error) {
-			await releaseWelcomeEmailClaim(env, input.userId, nowSeconds);
+			// Without a response (timeout, dropped connection) SendGrid may still have
+			// accepted the email, so hold the claim until it expires.
+			if (error instanceof SendGridRejectedError) {
+				await releaseWelcomeEmailClaim(env, input.userId, nowSeconds);
+			}
 			console.warn(
 				JSON.stringify({ event: "welcome_email_send_failed", error: String(error) }),
 			);
@@ -183,6 +187,8 @@ function asRecord(value: unknown): Record<string, unknown> {
 		: {};
 }
 
+class SendGridRejectedError extends Error {}
+
 async function triggerSendGridWelcomeEmail(
 	env: Env,
 	input: SendGridWelcomeEmailInput,
@@ -206,7 +212,7 @@ async function triggerSendGridWelcomeEmail(
 		signal: AbortSignal.timeout(SENDGRID_TIMEOUT_MS),
 	});
 	if (!response.ok) {
-		throw new Error(`SendGrid welcome email failed: HTTP ${response.status}`);
+		throw new SendGridRejectedError(`SendGrid welcome email failed: HTTP ${response.status}`);
 	}
 }
 

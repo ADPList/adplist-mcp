@@ -286,22 +286,28 @@ test("a stale worker's failure does not release a newer worker's claim", async (
 	assert.deepEqual(env.row(), { sentAt: null, inFlightAt: 1_300 });
 });
 
-test("a hung SendGrid request times out and releases the claim", async (t) => {
+test("a SendGrid timeout holds the claim until it expires, then retries", async (t) => {
 	const env = createSqliteEnv();
 	const deadlines = [];
 	t.mock.method(AbortSignal, "timeout", (ms) => {
 		deadlines.push(ms);
 		return AbortSignal.abort(new DOMException("timed out", "TimeoutError"));
 	});
+	let requests = 0;
 	t.mock.method(globalThis, "fetch", async (_url, init) => {
+		requests++;
 		init.signal?.throwIfAborted();
 		return { ok: true, status: 202 };
 	});
 
 	await sendAt(env, 1_000);
-
+	await sendAt(env, 1_299);
+	assert.equal(requests, 1);
 	assert.deepEqual(deadlines, [10_000]);
-	assert.deepEqual(env.row(), { sentAt: null, inFlightAt: null });
+	assert.deepEqual(env.row(), { sentAt: null, inFlightAt: 1_000 });
+
+	await sendAt(env, 1_300);
+	assert.equal(requests, 2);
 });
 
 function createSqliteEnv({ sentAt = null, inFlightAt = null, markSentFailures = 0 } = {}) {
