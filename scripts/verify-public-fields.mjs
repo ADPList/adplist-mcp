@@ -37,7 +37,7 @@
  *
  * The public tier allows 30 tools/call per minute per IP; the default delay
  * stays under it. Exit code 1 if any field fails or --count is not a
- * positive integer, 2 if too few mentors.
+ * positive safe integer, 2 if too few mentors.
  */
 import { pathToFileURL } from "node:url";
 
@@ -88,7 +88,8 @@ const FAILING = new Set(["missing", "script-only"]);
 function parseArgs(argv) {
 	const args = { endpoint: "http://localhost:8787/public/mcp", count: 50, delayMs: 2100 };
 	for (let i = 0; i < argv.length; i += 1) {
-		const [key, inline] = argv[i].split("=", 2);
+		// Split at the first "=" only, so "--count=1=abc" is not read as 1.
+		const [, key, inline] = argv[i].match(/^([^=]*)(?:=(.*))?$/s);
 		const value = inline ?? argv[i + 1];
 		if (key === "--endpoint") args.endpoint = value;
 		else if (key === "--count") args.count = Number(value);
@@ -98,7 +99,7 @@ function parseArgs(argv) {
 	}
 	// NaN or 0 would select no mentors and pass the minimum-count check in main().
 	if (!Number.isSafeInteger(args.count) || args.count < 1) {
-		throw new Error("--count must be a positive integer");
+		throw new Error("--count must be a positive safe integer");
 	}
 	return args;
 }

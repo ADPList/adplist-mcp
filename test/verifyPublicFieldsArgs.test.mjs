@@ -38,20 +38,24 @@ for (const countArgs of [
 	["--count", "-1"],
 	["--count", "1.5"],
 	["--count", "9007199254740992"],
+	["--count", "Infinity"],
+	["--count=1=abc"],
 	["--count="],
 	["--count"],
 ]) {
 	test(`verify-public-fields rejects "${countArgs.join(" ")}" before any request`, async () => {
 		const { code, stderr, requests } = await runVerifier(countArgs);
 		assert.equal(code, 1);
-		assert.match(stderr, /--count must be a positive integer/);
+		assert.match(stderr, /--count must be a positive safe integer/);
 		assert.equal(requests, 0);
 	});
 }
 
-test("verify-public-fields accepts a positive --count and still exits 2 when too few mentors are found", async () => {
-	const { code, stderr, requests } = await runVerifier(["--count", "1"]);
-	assert.equal(code, 2);
-	assert.match(stderr, /Only 0 mentors collected; need 1/);
-	assert.ok(requests > 0);
-});
+for (const countArgs of [["--count", "1"], ["--count=1"]]) {
+	test(`verify-public-fields accepts "${countArgs.join(" ")}" and still exits 2 when too few mentors are found`, async () => {
+		const { code, stderr, requests } = await runVerifier(countArgs);
+		assert.equal(code, 2);
+		assert.match(stderr, /Only 0 mentors collected; need 1/);
+		assert.ok(requests > 0);
+	});
+}
