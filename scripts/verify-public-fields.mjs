@@ -172,7 +172,7 @@ function parseReviewStats(text) {
 
 // Country and languages count as embedded when the page's own mentor data
 // carries them (rating and review count go through checkStat).
-function embeddedMatch(field, item, page, match) {
+function embeddedMatch(page, match) {
 	return match(page.embedded);
 }
 
@@ -230,7 +230,7 @@ export function checkField(field, value, page) {
 				typeof item === "number" ? containsWord(text, candidate) : text.includes(candidate),
 			);
 		if (match(page.visible)) return "ok";
-		if (EMBEDDED_FIELDS.has(field) && embeddedMatch(field, item, page, match)) return "embedded";
+		if (EMBEDDED_FIELDS.has(field) && embeddedMatch(page, match)) return "embedded";
 		if (match(page.scripts)) return "script-only";
 		return "missing";
 	});
