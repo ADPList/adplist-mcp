@@ -560,10 +560,10 @@ async function safeJson<T>(
 
 function errorMessage(body: unknown): string {
 	if (body && typeof body === "object") {
-		const message = (body as Record<string, unknown>).message;
-		const error = (body as Record<string, unknown>).error;
-		if (typeof error === "string") return `: ${error}`;
-		if (typeof message === "string") return `: ${message}`;
+		if ("error" in body && typeof body.error === "string")
+			return `: ${body.error}`;
+		if ("message" in body && typeof body.message === "string")
+			return `: ${body.message}`;
 	}
 	return "";
 }
