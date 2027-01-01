@@ -199,7 +199,13 @@ async function captureFailure(fetchImpl, settle = (pending) => Promise.all(pendi
 test("an Amplitude request that never settles is dropped in time", async () => {
 	// A real server that accepts the request and never answers.
 	const server = createServer(() => {});
-	await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+	await new Promise((resolve, reject) => {
+		server.once("error", reject);
+		server.listen(0, "127.0.0.1", () => {
+			server.off("error", reject);
+			resolve();
+		});
+	});
 	const realFetch = globalThis.fetch;
 	const url = `http://127.0.0.1:${server.address().port}/`;
 	const startedAt = Date.now();
