@@ -191,9 +191,9 @@ function mockJournalPages(t, journals) {
 	});
 }
 
-function learningJournals(count, createdOn = 2000) {
+function learningJournals(count, createdOn = 2000, idOffset = 0) {
 	return Array.from({ length: count }, (_, index) => ({
-		journalId: `j${index + 1}`,
+		journalId: `j${idOffset + index + 1}`,
 		title: `Journal ${index + 1}`,
 		createdOn,
 		summary: { insights: { string: `Insight ${index + 1}` } },
@@ -230,8 +230,8 @@ test("learning search flags matches cut from the last page under since_iso", asy
 	// Page 1 holds 99 matches and page 2 holds 2, so every page is read but one match is dropped.
 	mockJournalPages(t, [
 		...learningJournals(1, 1),
-		...learningJournals(99),
-		...learningJournals(2),
+		...learningJournals(99, 2000, 1),
+		...learningJournals(2, 2000, 100),
 	]);
 	const result = await searchJournalLearnings(env, props, {
 		since_iso: "1970-01-01T00:00:01.000Z",
@@ -240,7 +240,7 @@ test("learning search flags matches cut from the last page under since_iso", asy
 });
 
 test("learning search over 101 journals is complete when since_iso leaves 100 across all pages", async (t) => {
-	mockJournalPages(t, [...learningJournals(1, 1), ...learningJournals(100)]);
+	mockJournalPages(t, [...learningJournals(1, 1), ...learningJournals(100, 2000, 1)]);
 	const result = await searchJournalLearnings(env, props, {
 		since_iso: "1970-01-01T00:00:01.000Z",
 	});
