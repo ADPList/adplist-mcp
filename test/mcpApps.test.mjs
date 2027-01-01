@@ -303,6 +303,19 @@ test("session card uses View session for terminal statuses instead of Open sessi
 	}
 });
 
+test("undated session card says Session requested only while awaiting confirmation", () => {
+	for (const status of ["requested", "pending", undefined]) {
+		const { root } = renderSessionCard("meeting-6", status);
+		assert.match(root.innerHTML, /Session requested/);
+		assert.doesNotMatch(root.innerHTML, /Date unavailable/);
+	}
+	for (const status of ["confirmed", "completed", "cancelled", "declined"]) {
+		const { root } = renderSessionCard("meeting-6", status);
+		assert.match(root.innerHTML, /Date unavailable/);
+		assert.doesNotMatch(root.innerHTML, /Session requested/);
+	}
+});
+
 test("session card hides the people row when both party names are blank", () => {
 	const { root } = renderAppWithToolResult("session-cards", {
 		sessions: [{ session_id: "meeting-3", status: "requested", mentor: {}, mentee: {} }],
