@@ -191,11 +191,8 @@ async function fetchMentorReviews(
 		if (!response.ok) return [];
 		const body = (await response.json()) as { data?: unknown };
 		const data = body.data;
-		const items = Array.isArray(data)
-			? data
-			: Array.isArray(asRecord(data).reviews)
-				? (asRecord(data).reviews as unknown[])
-				: [];
+		const candidate = Array.isArray(data) ? data : asRecord(data).reviews;
+		const items: unknown[] = Array.isArray(candidate) ? candidate : [];
 		return items
 			.map((item) => asRecord(item))
 			.filter((item) => textOf(item.review) && item.status !== "inactive")
