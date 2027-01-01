@@ -159,6 +159,10 @@ async function routePublicRequest(
 			responses.push({ jsonrpc: "2.0", id: null, error: RPC_ERRORS.invalidRequest });
 			continue;
 		}
+		if ("method" in record && typeof record.method !== "string") {
+			responses.push({ jsonrpc: "2.0", id: safeId(record.id) ?? null, error: RPC_ERRORS.invalidRequest });
+			continue;
+		}
 		// Notifications and client responses need no reply.
 		if (!("id" in record) || typeof record.method !== "string") continue;
 		const id = safeId(record.id);
