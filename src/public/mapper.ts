@@ -261,11 +261,12 @@ const ROW_PHOTO_KEYS = [
 	"picture",
 ];
 
-function firstRowPhoto(row: Record<string, unknown>): unknown {
+function firstRowPhoto(row: Record<string, unknown>): string | undefined {
 	const nested = asRecord(row.profile);
 	for (const source of [nested, row]) {
 		for (const key of ROW_PHOTO_KEYS) {
-			if (typeof source[key] === "string" && source[key]) return source[key];
+			const candidate = source[key];
+			if (typeof candidate === "string" && candidate) return candidate;
 		}
 	}
 	return undefined;
