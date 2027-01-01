@@ -10,10 +10,13 @@ const SCRIPT = fileURLToPath(new URL("../scripts/verify-public-fields.mjs", impo
 // the requests it receives.
 async function runVerifier(countArgs) {
 	let requests = 0;
-	const server = createServer((_request, response) => {
+	const server = createServer(async (request, response) => {
 		requests += 1;
+		const chunks = [];
+		for await (const chunk of request) chunks.push(chunk);
+		const { id } = JSON.parse(Buffer.concat(chunks).toString("utf8"));
 		response.setHeader("Content-Type", "application/json");
-		response.end(JSON.stringify({ jsonrpc: "2.0", id: 1, result: { structuredContent: { mentors: [] } } }));
+		response.end(JSON.stringify({ jsonrpc: "2.0", id, result: { structuredContent: { mentors: [] } } }));
 	});
 	await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
 	const endpoint = `http://127.0.0.1:${server.address().port}/public/mcp`;
