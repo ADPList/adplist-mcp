@@ -2322,6 +2322,7 @@ test("search_mentors treats a place as nobody's employer", async () => {
 		// No employer hit → the name path (#86 capitalised run) and intent path run as on main.
 		assert.equal(queries[0], "New York");
 		assert.ok(queries.includes("mentors from New York"));
+		assert.ok(result.mentors.length > 0);
 		assert.ok(result.mentors.every((mentor) => !mentor.why_match.startsWith("Works at")));
 
 		const google = await searchMentors(
