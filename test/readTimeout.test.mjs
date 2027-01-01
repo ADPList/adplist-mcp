@@ -59,6 +59,10 @@ function shortenTimeouts(t) {
 // Like a real hung fetch: settles only through the signal, never without one.
 function noResponse(signal) {
 	return new Promise((_resolve, reject) => {
+		if (signal?.aborted) {
+			reject(signal.reason);
+			return;
+		}
 		signal?.addEventListener("abort", () => reject(signal.reason), { once: true });
 	});
 }
@@ -66,6 +70,10 @@ function noResponse(signal) {
 function stalledBody(status, signal) {
 	const body = new ReadableStream({
 		start(controller) {
+			if (signal?.aborted) {
+				controller.error(signal.reason);
+				return;
+			}
 			signal?.addEventListener("abort", () => controller.error(signal.reason), {
 				once: true,
 			});
@@ -82,6 +90,14 @@ async function toolErrorOf(run) {
 	}
 	assert.fail("expected the read to fail");
 }
+
+test("stalled fetch doubles fail at once when the signal is already aborted", async () => {
+	const reason = new DOMException("timed out", "TimeoutError");
+	const signal = AbortSignal.abort(reason);
+	const isReason = (error) => error === reason;
+	await assert.rejects(noResponse(signal), isReason);
+	await assert.rejects(stalledBody(200, signal).text(), isReason);
+});
 
 for (const [name, run] of reads) {
 	test(`${name}: a hung call or stalled success body returns a clear timeout error`, async (t) => {
