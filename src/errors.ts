@@ -108,6 +108,15 @@ export function formatToolError(error: unknown): StructuredMcpError {
 		);
 	}
 
+	if (lower.includes("paid sessions are out of scope")) {
+		return structuredError(
+			"VALIDATION_ERROR",
+			message,
+			false,
+			"Direct the user to https://adplist.org to book the paid session. Do not retry.",
+		);
+	}
+
 	if (isValidationMessage(lower)) {
 		return structuredError(
 			"VALIDATION_ERROR",
@@ -206,7 +215,6 @@ function isValidationMessage(lower: string): boolean {
 		lower.includes("must be") ||
 		lower.includes(" is required") ||
 		lower.includes("requires an updates object") ||
-		lower.includes("paid sessions are out of scope") ||
 		lower.includes("unknown discipline")
 	);
 }
